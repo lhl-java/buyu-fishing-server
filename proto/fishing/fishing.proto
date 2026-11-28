@@ -1,0 +1,243 @@
+syntax = "proto3";
+
+package fishing;
+
+option go_package = "buyu_fishing/pb;fishingpb";
+option csharp_namespace = "BuyuClient.Proto.Fishing";
+
+// Reserved message ID range: 50000..50999 (isolated from upstream MMO proto/message_id.txt)
+enum FishingMsgId {
+  FISHING_MSG_UNSPECIFIED = 0;
+
+  // Hall / Matchmaking (via gate -> buyu_match or gateway HTTP quick-join)
+  MSG_FISHING_JOIN_SEA_REQ      = 50001;
+  MSG_FISHING_JOIN_SEA_RESP     = 50002;
+  MSG_FISHING_LEAVE_TABLE_REQ   = 50003;
+  MSG_FISHING_LEAVE_TABLE_RESP  = 50004;
+
+  // Direct link to independent fishing battle server (TCP & binary WebSocket)
+  MSG_FISHING_TOKEN_VERIFY_REQ  = 50010;
+  MSG_FISHING_TOKEN_VERIFY_RESP = 50011;
+  MSG_FISHING_HEARTBEAT_REQ     = 50012;
+  MSG_FISHING_HEARTBEAT_RESP    = 50013;
+
+  // 4-player real-time table simulation
+  MSG_FISHING_TABLE_SNAPSHOT    = 50020;
+  MSG_FISHING_SEAT_UPDATE       = 50021;
+  MSG_FISHING_FISH_SPAWN_BATCH  = 50022;
+  MSG_FISHING_FIRE_REQ          = 50023;
+  MSG_FISHING_FIRE_BROADCAST    = 50024;
+  MSG_FISHING_HIT_REQ           = 50025;
+  MSG_FISHING_CAPTURE_BROADCAST = 50026;
+  MSG_FISHING_SWITCH_CANNON_REQ = 50027;
+  MSG_FISHING_CAST_SKILL_REQ    = 50028;
+  MSG_FISHING_SKILL_BROADCAST   = 50029;
+  MSG_FISHING_ERROR_NOTIFY      = 50030;
+}
+
+enum FishingSeaZone {
+  SEA_ZONE_UNSPECIFIED = 0;
+  SEA_SHALLOW          = 1; // scenes/scene-shallow (1-20x)
+  SEA_CORAL            = 2; // scenes/scene-coral   (10-100x)
+  SEA_DEEP             = 3; // scenes/scene-deep    (50-500x)
+  SEA_PALACE           = 4; // scenes/scene-palace  (100-1000x)
+}
+
+enum FishingSkillType {
+  SKILL_UNSPECIFIED = 0;
+  SKILL_ICE         = 1; // skills/skill-ice     -> fx-ice
+  SKILL_THUNDER     = 2; // skills/skill-thunder -> fx-thunder
+  SKILL_GATHER      = 3; // skills/skill-gather  -> fx-gather
+  SKILL_TRACK       = 4; // skills/skill-track   -> ornaments/aim-gold
+  SKILL_GUARD       = 5; // skills/skill-guard   -> fx-guard + peak frame 6
+  SKILL_SURGE       = 6; // skills/skill-surge   -> fx-surge
+}
+
+message JoinSeaRequest {
+  uint64 player_id       = 1;
+  string display_name    = 2;
+  uint32 portrait_index  = 3;
+  FishingSeaZone sea_zone = 4;
+  uint64 preferred_room_id = 5; // Optional: join friend/team room
+}
+
+message JoinSeaResponse {
+  int32 code               = 1;
+  string error             = 2;
+  uint64 room_id           = 3;
+  FishingSeaZone sea_zone  = 4;
+  uint32 seat_index        = 5;
+  string battle_host       = 6;
+  uint32 battle_tcp_port   = 7;
+  uint32 battle_ws_port    = 8;
+  bytes ticket_payload     = 9;
+  bytes ticket_signature   = 10;
+  int64 ticket_deadline_sec = 11;
+}
+
+message FishingTokenVerifyRequest {
+  uint64 room_id         = 1;
+  uint64 player_id       = 2;
+  string display_name    = 3;
+  uint32 portrait_index  = 4;
+  bytes ticket_payload   = 5;
+  bytes ticket_signature = 6;
+}
+
+message FishingTokenVerifyResponse {
+  bool success                 = 1;
+  string error                 = 2;
+  uint32 seat_index            = 3;
+  uint64 server_time_ms        = 4;
+  FishingTableSnapshot snapshot = 5;
+}
+
+message FishingHeartbeatRequest {
+  uint32 seq          = 1;
+  uint64 client_ms    = 2;
+}
+
+message FishingHeartbeatResponse {
+  uint32 seq          = 1;
+  uint64 server_time_ms = 2;
+}
+
+message FishingSeatInfo {
+  uint32 seat_index     = 1; // 0..3
+  uint64 player_id      = 2;
+  string display_name   = 3;
+  uint32 portrait_index = 4;
+  uint32 cannon_id      = 5; // 1..6 (hulu, yunwen, lianhua, leizhen, hanjing, longyu)
+  uint32 cannon_bet     = 6;
+  int64 coins           = 7;
+  float aim_angle_deg   = 8;
+  bool online           = 9;
+  uint64 guard_until_ms = 10;
+  uint64 locked_fish_id = 11;
+}
+
+message FishEntityInfo {
+  uint64 fish_id       = 1;
+  uint32 species_index = 2; // 1..36 aligned with buyu-image fish catalog
+  string actor_id      = 3; // e.g. "01-qingqi" .. "36-xuanjing"
+  uint32 path_id       = 4;
+  uint64 spawn_time_ms = 5;
+  uint32 duration_ms   = 6;
+  uint32 multiplier    = 7;
+  bool is_boss         = 8;
+  uint32 max_hp        = 9;
+  uint32 cur_hp        = 10;
+  float start_x        = 11;
+  float start_y        = 12;
+  float ctrl_x         = 13;
+  float ctrl_y         = 14;
+  float end_x          = 15;
+  float end_y          = 16;
+}
+
+message FishingTableSnapshot {
+  uint64 room_id             = 1;
+  FishingSeaZone sea_zone    = 2;
+  uint64 server_time_ms      = 3;
+  uint64 frozen_until_ms     = 4;
+  uint32 min_bet             = 5;
+  uint32 max_bet             = 6;
+  repeated FishingSeatInfo seats = 7;
+  repeated FishEntityInfo fishes = 8;
+}
+
+message FishingSeatUpdate {
+  uint64 room_id        = 1;
+  uint32 seat_index     = 2;
+  bool occupied         = 3;
+  FishingSeatInfo seat  = 4;
+  uint64 server_time_ms = 5;
+}
+
+message FishSpawnBatch {
+  uint64 room_id                 = 1;
+  uint64 server_time_ms          = 2;
+  bool boss_incoming             = 3;
+  string boss_actor_id           = 4;
+  repeated FishEntityInfo fishes = 5;
+}
+
+message FishingFireRequest {
+  uint32 client_shot_seq = 1;
+  float aim_angle_deg    = 2;
+  uint64 target_fish_id  = 3;
+}
+
+message FishingFireBroadcast {
+  uint64 room_id        = 1;
+  uint32 seat_index     = 2;
+  uint64 player_id      = 3;
+  uint64 bullet_id      = 4;
+  uint32 cannon_id      = 5;
+  uint32 cannon_bet     = 6;
+  float aim_angle_deg   = 7;
+  uint64 target_fish_id = 8;
+  int64 remaining_coins = 9;
+  uint64 server_time_ms = 10;
+}
+
+message FishingHitRequest {
+  uint64 bullet_id = 1;
+  uint64 fish_id   = 2;
+}
+
+message FishingCaptureBroadcast {
+  uint64 room_id        = 1;
+  uint32 seat_index     = 2;
+  uint64 player_id      = 3;
+  uint64 bullet_id      = 4;
+  uint64 fish_id        = 5;
+  bool captured         = 6;
+  int64 reward_coins    = 7;
+  int64 player_coins    = 8;
+  uint32 fish_cur_hp    = 9;
+  uint32 fish_max_hp    = 10;
+  bool is_boss          = 11;
+  uint64 server_time_ms = 12;
+}
+
+message FishingSwitchCannonRequest {
+  uint32 cannon_id  = 1; // 1..6 (0 = keep current)
+  uint32 cannon_bet = 2; // 0 = keep current
+}
+
+message FishingCastSkillRequest {
+  FishingSkillType skill = 1;
+  float target_x         = 2;
+  float target_y         = 3;
+  uint64 target_fish_id  = 4;
+}
+
+message FishingSkillBroadcast {
+  uint64 room_id                         = 1;
+  uint32 seat_index                      = 2;
+  uint64 player_id                       = 3;
+  FishingSkillType skill                 = 4;
+  float target_x                         = 5;
+  float target_y                         = 6;
+  uint64 target_fish_id                  = 7;
+  uint64 frozen_until_ms                 = 8;
+  uint64 guard_until_ms                  = 9;
+  int64 remaining_coins                  = 10;
+  repeated FishingCaptureBroadcast captures = 11;
+  uint64 server_time_ms                  = 12;
+}
+
+message FishingLeaveTableRequest {
+  uint64 room_id = 1;
+}
+
+message FishingLeaveTableResponse {
+  bool success      = 1;
+  int64 final_coins = 2;
+}
+
+message FishingErrorNotify {
+  int32 code     = 1;
+  string message = 2;
+}
