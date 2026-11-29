@@ -22,3 +22,4 @@
 50032=FishingEmoteBroadcast
 50033=FishingBountyNotify
 50034=FishingBossSettleBroadcast
+50035=FishingBossAttackBroadcast

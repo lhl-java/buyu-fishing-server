@@ -165,6 +165,9 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	if r := postJSON(t, baseURL+"/api/bag/use", map[string]any{"player_id": 10001, "item_id": "coin-pouch", "count": 1}); r["code"].(float64) != 0 {
 		t.Fatalf("bag use failed: %+v", r)
 	}
+	if r := postJSON(t, baseURL+"/api/bag/use", map[string]any{"player_id": 10001, "item_id": "key", "count": 1}); r["code"].(float64) != 0 {
+		t.Fatalf("bag key vault use failed: %+v", r)
+	}
 	if r := postJSON(t, baseURL+"/api/shop/buy", map[string]any{"player_id": 10001, "shop_id": "shop_ice", "count": 1}); r["code"].(float64) != 0 {
 		t.Fatalf("shop buy failed: %+v", r)
 	}
@@ -253,13 +256,91 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 		t.Fatalf("expected partial Boss damage from P1, got cur=%d max=%d", cap1.FishCurHp, cap1.FishMaxHp)
 	}
 
+	// 4b. P2 also hits the same Boss -> verify Co-op Focus Combo (coop_focus_count == 2)!
+	ws.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: boss.FishId})
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	fFire2 := ws.readFrame(t)
+	var fb2 fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(fFire2.Payload, &fb2)
+
+	ws.sendProto(t, &fishingpb.FishingHitRequest{BulletId: fb2.BulletId, FishId: boss.FishId})
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	fCap2 := ws.readFrame(t)
+	var cap2 fishingpb.FishingCaptureBroadcast
+	_ = proto.Unmarshal(fCap2.Payload, &cap2)
+	if cap2.CoopFocusCount != 2 {
+		t.Fatalf("expected CoopFocusCount=2 when P1 & P2 focus Boss, got %d", cap2.CoopFocusCount)
+	}
+
+	// 4c. P1 casts SKILL_ICE -> consumes free bag talisman (used_bag_item=true)
+	rawIce, _ := codec.EncodeMessage(&fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_ICE})
+	_, _ = tcpConn.Write(rawIce)
+	fIce, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var iceBc fishingpb.FishingSkillBroadcast
+	_ = proto.Unmarshal(fIce.Payload, &iceBc)
+	if !iceBc.UsedBagItem {
+		t.Fatalf("expected SKILL_ICE to consume free bag talisman, got UsedBagItem=false")
+	}
+
+	// 4d. P1 casts SKILL_GUARD, then Boss unleashes tidal attack -> P1 counters with bonus coins & energy!
+	rawGuard, _ := codec.EncodeMessage(&fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_GUARD})
+	_, _ = tcpConn.Write(rawGuard)
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	atk := sv.Manager().TriggerBossAttackNow(j1.RoomID)
+	if atk == nil || len(atk.Outcomes) != 2 {
+		t.Fatalf("expected Boss attack outcomes for 2 seats, got %+v", atk)
+	}
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var p1Guarded, p2Unprotected bool
+	for _, oc := range atk.Outcomes {
+		if oc.PlayerId == 10001 && oc.Guarded && oc.CounterCoins > 0 && oc.NewSpiritEnergy >= 35 {
+			p1Guarded = true
+		}
+		if oc.PlayerId == 10002 && !oc.Guarded && oc.CounterCoins == 0 {
+			p2Unprotected = true
+		}
+	}
+	if !p1Guarded || !p2Unprotected {
+		t.Fatalf("unexpected Boss attack guard outcomes: %+v", atk.Outcomes)
+	}
+
+	// 4e. Spawn Special Chain Lightning fish -> P1 captures it & chains onto nearby fish!
+	chainFish := sv.Manager().SpawnSpecialFishNow(j1.RoomID, fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING)
+	if chainFish == nil || chainFish.SpecialTag != fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING {
+		t.Fatalf("failed to spawn Chain Lightning fish")
+	}
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	time.Sleep(90 * time.Millisecond) // respect MinFireIntervalMs
+	rawFireChain, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 2, AimAngleDeg: 90, TargetFishId: chainFish.FishId})
+	_, _ = tcpConn.Write(rawFireChain)
+	fFireChain, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var fbChain fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(fFireChain.Payload, &fbChain)
+
+	rawHitChain, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fbChain.BulletId, FishId: chainFish.FishId})
+	_, _ = tcpConn.Write(rawHitChain)
+	fCapChain, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var capChain fishingpb.FishingCaptureBroadcast
+	_ = proto.Unmarshal(fCapChain.Payload, &capChain)
+	if !capChain.Captured || capChain.TriggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING || len(capChain.ChainFishIds) == 0 {
+		t.Fatalf("expected Chain Lightning capture sweeping secondary fish, got special=%v chains=%v", capChain.TriggeredSpecial, capChain.ChainFishIds)
+	}
+
 	// P1 leaves table -> receives full FishingLeaveTableResponse settlement & persists balance
 	rawLeave, _ := codec.EncodeMessage(&fishingpb.FishingLeaveTableRequest{RoomId: j1.RoomID})
 	_, _ = tcpConn.Write(rawLeave)
 	fLeave, _ := codec.ReadStreamFrame(tcpConn)
 	var leaveResp fishingpb.FishingLeaveTableResponse
 	_ = proto.Unmarshal(fLeave.Payload, &leaveResp)
-	if !leaveResp.Success || leaveResp.ShotsFired != 1 {
+	if !leaveResp.Success || leaveResp.ShotsFired != 2 {
 		t.Fatalf("unexpected leave settlement: %+v", &leaveResp)
 	}
 	persisted, _ := ledger.LoadBalance(context.Background(), 10001)

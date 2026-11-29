@@ -34,11 +34,19 @@ enum FishingMsgId {
   MSG_FISHING_SKILL_BROADCAST   = 50029;
   MSG_FISHING_ERROR_NOTIFY      = 50030;
 
-  // High-fun multiplayer room interactions (formations, bounty, fever, emotes)
+  // High-fun multiplayer room interactions (formations, bounty, fever, emotes, Boss attack)
   MSG_FISHING_EMOTE_REQ         = 50031;
   MSG_FISHING_EMOTE_BROADCAST   = 50032;
   MSG_FISHING_BOUNTY_NOTIFY     = 50033;
   MSG_FISHING_BOSS_SETTLE       = 50034;
+  MSG_FISHING_BOSS_ATTACK       = 50035;
+}
+
+enum FishSpecialTag {
+  FISH_SPECIAL_NONE            = 0;
+  FISH_SPECIAL_CHAIN_LIGHTNING = 1; // Sweeps nearby fishes with lightning chain on capture
+  FISH_SPECIAL_SHOCKWAVE_BOMB  = 2; // Radial shockwave sweeping fishes & damaging Boss
+  FISH_SPECIAL_GOLDEN_LUCKY    = 3; // 2x coin payout + guaranteed shards & shells
 }
 
 enum FishingSeaZone {
@@ -141,9 +149,10 @@ message FishEntityInfo {
   float start_y        = 12;
   float ctrl_x         = 13;
   float ctrl_y         = 14;
-  float end_x          = 15;
-  float end_y          = 16;
-  bool is_bounty       = 17;
+  float end_x                = 15;
+  float end_y                = 16;
+  bool is_bounty             = 17;
+  FishSpecialTag special_tag = 18;
 }
 
 message TableBountyInfo {
@@ -228,9 +237,12 @@ message FishingCaptureBroadcast {
   uint64 fever_until_ms = 13;
   uint32 combo_count    = 14;
   uint32 drop_shards    = 15;
-  uint32 drop_shells    = 16;
-  bool bounty_claimed   = 17;
-  uint64 server_time_ms = 18;
+  uint32 drop_shells              = 16;
+  bool bounty_claimed             = 17;
+  uint64 server_time_ms           = 18;
+  FishSpecialTag triggered_special = 19;
+  repeated uint64 chain_fish_ids  = 20;
+  uint32 coop_focus_count         = 21; // 2..4 teammates focusing same high-tier/Boss target
 }
 
 message BossContributionEntry {
@@ -277,6 +289,26 @@ message FishingSkillBroadcast {
   int64 remaining_coins                     = 10;
   repeated FishingCaptureBroadcast captures = 11;
   uint64 server_time_ms                     = 12;
+  bool used_bag_item                        = 13;
+}
+
+message BossAttackSeatOutcome {
+  uint32 seat_index        = 1;
+  uint64 player_id         = 2;
+  bool guarded             = 3;
+  int64 counter_coins      = 4;
+  uint32 new_spirit_energy = 5;
+  uint64 fever_until_ms    = 6;
+  int64 player_coins       = 7;
+}
+
+message FishingBossAttackBroadcast {
+  uint64 room_id                          = 1;
+  uint64 fish_id                          = 2;
+  string boss_actor_id                    = 3;
+  string attack_title                     = 4;
+  repeated BossAttackSeatOutcome outcomes = 5;
+  uint64 server_time_ms                   = 6;
 }
 
 message FishingEmoteRequest {

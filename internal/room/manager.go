@@ -31,6 +31,8 @@ const (
 	MaxActiveFishes        = 20
 	MinFireIntervalMs      = 80
 	MinFeverFireIntervalMs = 45
+	CoopFocusWindowMs      = 2500
+	BossAttackIntervalMs   = 9000
 )
 
 var QuickEmoteTexts = map[string]string{
@@ -103,10 +105,12 @@ type bulletRecord struct {
 }
 
 type fishRecord struct {
-	info        *fishingpb.FishEntityInfo
-	species     FishSpecies
-	expiresAt   time.Time
-	bossDamages map[uint64]uint32 // playerID -> cumulative damage on Boss
+	info          *fishingpb.FishEntityInfo
+	species       FishSpecies
+	expiresAt     time.Time
+	bossDamages   map[uint64]uint32 // playerID -> cumulative damage on Boss
+	recentHitters map[uint64]uint64 // playerID -> last hit timestamp ms (for Co-op Focus Combo)
+	nextAttackMs  uint64            // next Boss enraged tidal counter-attack timestamp
 }
 
 type Room struct {
@@ -336,6 +340,54 @@ func (m *Manager) SpawnBossNow(roomID uint64) *fishingpb.FishEntityInfo {
 	}
 	broadcast(targets, batch)
 	return batch.Fishes[0]
+}
+
+// SpawnSpecialFishNow spawns a special function fish (Chain Lightning / Shockwave Bomb / Golden Lucky).
+func (m *Manager) SpawnSpecialFishNow(roomID uint64, tag fishingpb.FishSpecialTag) *fishingpb.FishEntityInfo {
+	m.mu.Lock()
+	r, ok := m.rooms[roomID]
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	nowMs := m.nowMs()
+	r.mu.Lock()
+	batch := r.spawnWaveLocked(nowMs, 1, false)
+	if len(batch.Fishes) > 0 {
+		batch.Fishes[0].SpecialTag = tag
+	}
+	targets := r.allSendersLocked()
+	r.mu.Unlock()
+	if len(batch.Fishes) == 0 {
+		return nil
+	}
+	broadcast(targets, batch)
+	return batch.Fishes[0]
+}
+
+// TriggerBossAttackNow triggers an active Boss's tidal shockwave counter-attack immediately (used by tick & tests).
+func (m *Manager) TriggerBossAttackNow(roomID uint64) *fishingpb.FishingBossAttackBroadcast {
+	m.mu.Lock()
+	r, ok := m.rooms[roomID]
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	nowMs := m.nowMs()
+	r.mu.Lock()
+	var out *fishingpb.FishingBossAttackBroadcast
+	for _, f := range r.fishes {
+		if f.species.IsBoss && f.info.CurHp > 0 {
+			out = r.executeBossAttackLocked(f, nowMs)
+			break
+		}
+	}
+	targets := r.allSendersLocked()
+	r.mu.Unlock()
+	if out != nil && len(targets) > 0 {
+		broadcast(targets, out)
+	}
+	return out
 }
 
 func (m *Manager) signTicket(roomID, playerID uint64, seatIdx uint32, deadline int64) ([]byte, []byte) {
@@ -577,6 +629,29 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	bountyClaimed := false
 	var bossSettle *fishingpb.FishingBossSettleBroadcast
 	var bountyNotify *fishingpb.FishingBountyNotify
+	var triggeredSpecial fishingpb.FishSpecialTag
+	var chainFishIDs []uint64
+	var coopFocusCount uint32
+
+	type extraCatchRecord struct {
+		spIdx  uint32
+		actor  string
+		reward int64
+	}
+	var extraCatches []extraCatchRecord
+
+	// Track distinct teammates focusing this fish within CoopFocusWindowMs (2.5s)
+	if fish.recentHitters == nil {
+		fish.recentHitters = make(map[uint64]uint64)
+	}
+	fish.recentHitters[seat.playerID] = nowMs
+	for hitterID, ts := range fish.recentHitters {
+		if nowMs >= ts && nowMs-ts <= CoopFocusWindowMs {
+			coopFocusCount++
+		} else {
+			delete(fish.recentHitters, hitterID)
+		}
+	}
 
 	type bossMailNotice struct {
 		playerID uint64
@@ -587,9 +662,15 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	var bossMails []bossMailNotice
 
 	if fish.species.IsBoss {
+		wasAboveHalf := fish.info.CurHp*2 > fish.info.MaxHp
 		dmg := bullet.bet * (8 + bullet.powerPct/5)
 		if bullet.fever {
 			dmg = dmg * 13 / 10
+		}
+		if coopFocusCount >= 2 {
+			// 2-player focus +15%, 3-player +30%, 4-player +45%
+			bonusPct := 100 + 15*(coopFocusCount-1)
+			dmg = dmg * bonusPct / 100
 		}
 		if fish.bossDamages == nil {
 			fish.bossDamages = make(map[uint64]uint32)
@@ -601,10 +682,17 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		} else {
 			fish.bossDamages[seat.playerID] += dmg
 			fish.info.CurHp -= dmg
+			if wasAboveHalf && fish.info.CurHp*2 <= fish.info.MaxHp {
+				// Entering Co-op Enrage! Give table 4.5s to notice & cast Guard before tidal counter-attack
+				fish.nextAttackMs = nowMs + 4500
+			}
 		}
 		if captured {
 			// Co-op Boss Raid split: 60% by damage share across all participating seats + 40% killer jackpot!
 			totalPool := int64(bullet.bet) * int64(fish.species.Multiplier)
+			if coopFocusCount >= 2 {
+				totalPool = totalPool * int64(100+15*(coopFocusCount-1)) / 100
+			}
 			killerBonus := totalPool * 40 / 100
 			coopPool := totalPool - killerBonus
 
@@ -666,6 +754,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if bullet.fever {
 			prob *= 1.15
 		}
+		if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
+			prob *= 1.0 + 0.10*float64(coopFocusCount-1)
+		}
 		if prob > 0.88 {
 			prob = 0.88
 		}
@@ -675,15 +766,80 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			if bullet.fever {
 				reward = reward * 125 / 100
 			}
+			if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
+				reward = reward * int64(100+15*(coopFocusCount-1)) / 100
+			}
+
+			// Special Function Fish triggers!
+			switch fish.info.SpecialTag {
+			case fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY:
+				triggeredSpecial = fish.info.SpecialTag
+				reward *= 2
+				dropShards += 3
+				dropShells += 2
+				seat.shardsGained += 3
+				seat.shellsGained += 2
+			case fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING, fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB:
+				triggeredSpecial = fish.info.SpecialTag
+				maxSweep := 3
+				if fish.info.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB {
+					maxSweep = 4
+				}
+				swept := 0
+				for otherID, other := range r.fishes {
+					if otherID == req.FishId {
+						continue
+					}
+					if other.species.IsBoss {
+						if fish.info.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB && other.info.CurHp > 1 {
+							// Bomb shockwave chips Boss armor without stealing last-hit settlement
+							chip := bullet.bet * 15
+							if chip >= other.info.CurHp {
+								chip = other.info.CurHp - 1
+							}
+							if other.bossDamages == nil {
+								other.bossDamages = make(map[uint64]uint32)
+							}
+							other.bossDamages[seat.playerID] += chip
+							other.info.CurHp -= chip
+						}
+						continue
+					}
+					if swept >= maxSweep {
+						break
+					}
+					subReward := int64(bullet.bet) * int64(other.species.Multiplier)
+					reward += subReward
+					seat.totalCaught++
+					if seat.catches == nil {
+						seat.catches = make(map[uint32]*catchBucket)
+					}
+					sb, ok := seat.catches[other.species.Index]
+					if !ok {
+						sb = &catchBucket{actorID: other.species.ActorID}
+						seat.catches[other.species.Index] = sb
+					}
+					sb.count++
+					sb.totalCoins += subReward
+					chainFishIDs = append(chainFishIDs, otherID)
+					extraCatches = append(extraCatches, extraCatchRecord{
+						spIdx: other.species.Index, actor: other.species.ActorID, reward: subReward,
+					})
+					delete(r.fishes, otherID)
+					swept++
+				}
+			}
+
 			seat.coins += reward
 			seat.coinsWon += reward
 			if fish.species.Multiplier >= 20 {
-				dropShards = 1 + fish.species.Multiplier/25
-				seat.shardsGained += dropShards
+				sDrop := 1 + fish.species.Multiplier/25
+				dropShards += sDrop
+				seat.shardsGained += sDrop
 			}
 			if fish.species.Multiplier >= 10 {
-				dropShells = 1
-				seat.shellsGained += dropShells
+				dropShells++
+				seat.shellsGained++
 			}
 			delete(r.fishes, req.FishId)
 		}
@@ -733,33 +889,40 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	pid := seat.playerID
 	spIdx := fish.species.Index
 	actorID := fish.species.ActorID
+	spName := fish.species.Name
 	isBoss := fish.species.IsBoss
 
 	msg := &fishingpb.FishingCaptureBroadcast{
-		RoomId:       r.id,
-		SeatIndex:    seatIdx,
-		PlayerId:     seat.playerID,
-		BulletId:     req.BulletId,
-		FishId:       req.FishId,
-		Captured:     captured,
-		RewardCoins:  reward,
-		PlayerCoins:  seat.coins,
-		FishCurHp:    fish.info.CurHp,
-		FishMaxHp:    fish.info.MaxHp,
-		IsBoss:       isBoss,
-		SpiritEnergy: seat.spiritEnergy,
-		FeverUntilMs: seat.feverUntilMs,
-		ComboCount:   seat.comboCount,
-		DropShards:   dropShards,
-		DropShells:   dropShells,
-		BountyClaimed: bountyClaimed,
-		ServerTimeMs: nowMs,
+		RoomId:           r.id,
+		SeatIndex:        seatIdx,
+		PlayerId:         seat.playerID,
+		BulletId:         req.BulletId,
+		FishId:           req.FishId,
+		Captured:         captured,
+		RewardCoins:      reward,
+		PlayerCoins:      seat.coins,
+		FishCurHp:        fish.info.CurHp,
+		FishMaxHp:        fish.info.MaxHp,
+		IsBoss:           isBoss,
+		SpiritEnergy:     seat.spiritEnergy,
+		FeverUntilMs:     seat.feverUntilMs,
+		ComboCount:       seat.comboCount,
+		DropShards:       dropShards,
+		DropShells:       dropShells,
+		BountyClaimed:    bountyClaimed,
+		ServerTimeMs:     nowMs,
+		TriggeredSpecial: triggeredSpecial,
+		ChainFishIds:     chainFishIDs,
+		CoopFocusCount:   coopFocusCount,
 	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
 	if captured {
 		m.store.RecordCapture(pid, spIdx, actorID, reward, isBoss, dropShards, dropShells)
+		for _, ec := range extraCatches {
+			m.store.RecordCapture(pid, ec.spIdx, ec.actor, ec.reward, false, 0, 0)
+		}
 	}
 	for _, bm := range bossMails {
 		title := "同桌共斗 Boss 分红奖励"
@@ -767,7 +930,7 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			title = "诛龙致命一击·Boss 战利品"
 		}
 		m.store.SendMail(bm.playerID, title,
-			fmt.Sprintf("恭喜道友在 %s 同桌击破海域 Boss（%s），额外发放共斗分红！", r.seaCfg.Name, actorID),
+			fmt.Sprintf("恭喜道友在 %s 同桌击破海域 Boss（%s），额外发放共斗分红！", r.seaCfg.Name, spName),
 			bm.coins, bm.shards, 5, "chest", 1)
 	}
 
@@ -854,6 +1017,28 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	nowMs := m.nowMs()
 	cost := SkillCost(req.Skill)
 
+	// Check player ID first without holding r.mu across store lock
+	r.mu.Lock()
+	if !r.seats[seatIdx].occupied {
+		r.mu.Unlock()
+		return &fishingpb.FishingErrorNotify{Code: 403, Message: "seat not occupied"}
+	}
+	pid := r.seats[seatIdx].playerID
+	r.mu.Unlock()
+
+	usedBagItem := false
+	bagItemKey := ""
+	switch req.Skill {
+	case fishingpb.FishingSkillType_SKILL_ICE:
+		bagItemKey = "ice"
+	case fishingpb.FishingSkillType_SKILL_THUNDER:
+		bagItemKey = "thunder"
+	}
+	if bagItemKey != "" && m.store.ConsumeBagItem(pid, bagItemKey, 1) {
+		usedBagItem = true
+		cost = 0
+	}
+
 	r.mu.Lock()
 	seat := &r.seats[seatIdx]
 	if !seat.occupied {
@@ -866,7 +1051,6 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	}
 	seat.coins -= cost
 	seat.coinsSpent += cost
-	pid := seat.playerID
 
 	var captures []*fishingpb.FishingCaptureBroadcast
 	var extraSpawn *fishingpb.FishSpawnBatch
@@ -947,6 +1131,7 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 		RemainingCoins: seat.coins,
 		Captures:       captures,
 		ServerTimeMs:   nowMs,
+		UsedBagItem:    usedBagItem,
 	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
@@ -998,6 +1183,21 @@ func (m *Manager) tickAllRooms() {
 
 		var batch *fishingpb.FishSpawnBatch
 		var bountyNotify *fishingpb.FishingBountyNotify
+		var bossAttack *fishingpb.FishingBossAttackBroadcast
+
+		// Trigger Boss Enrage Tidal Counter-Attack every BossAttackIntervalMs when unfrozen
+		if nowMs >= r.frozenUntilMs {
+			for _, f := range r.fishes {
+				if f.species.IsBoss && f.info.CurHp > 0 && f.info.CurHp*2 <= f.info.MaxHp {
+					if f.nextAttackMs == 0 {
+						f.nextAttackMs = nowMs + 4500
+					} else if nowMs >= f.nextAttackMs {
+						bossAttack = r.executeBossAttackLocked(f, nowMs)
+						break
+					}
+				}
+			}
+		}
 
 		if r.activeBounty == nil || nowMs >= r.activeBounty.ExpiresAtMs || r.activeBounty.WinnerPlayerId != 0 {
 			if r.waveCount%6 == 0 {
@@ -1027,6 +1227,9 @@ func (m *Manager) tickAllRooms() {
 		r.mu.Unlock()
 
 		if len(targets) > 0 {
+			if bossAttack != nil {
+				broadcast(targets, bossAttack)
+			}
 			if batch != nil {
 				broadcast(targets, batch)
 			}
@@ -1074,6 +1277,61 @@ func (r *Room) hasBossLocked() bool {
 	return false
 }
 
+func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingpb.FishingBossAttackBroadcast {
+	boss.nextAttackMs = nowMs + BossAttackIntervalMs
+	attackTitle := "龙威海啸"
+	switch boss.species.ActorID {
+	case "34-jinlongli":
+		attackTitle = "金鲤翻浪"
+	case "36-xuanjing":
+		attackTitle = "玄渊震汐"
+	}
+
+	out := &fishingpb.FishingBossAttackBroadcast{
+		RoomId:       r.id,
+		FishId:       boss.info.FishId,
+		BossActorId:  boss.species.ActorID,
+		AttackTitle:  attackTitle,
+		ServerTimeMs: nowMs,
+	}
+	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+		sr := &r.seats[i]
+		if !sr.occupied {
+			continue
+		}
+		guarded := sr.guardUntilMs > nowMs
+		var counterCoins int64
+		if guarded {
+			// Guard shield counters the Boss shockwave: +35 Spirit Energy (can ignite Fever!) + counter bonus coins!
+			counterCoins = int64(sr.cannonBet) * 15
+			sr.coins += counterCoins
+			sr.coinsWon += counterCoins
+			sr.spiritEnergy += 35
+			if sr.spiritEnergy >= 100 {
+				sr.spiritEnergy = 0
+				sr.feverUntilMs = nowMs + FeverDurationMs
+			}
+		} else {
+			// Unprotected seat loses up to 25 Spirit Energy (never deducts coins)
+			if sr.spiritEnergy > 25 {
+				sr.spiritEnergy -= 25
+			} else {
+				sr.spiritEnergy = 0
+			}
+		}
+		out.Outcomes = append(out.Outcomes, &fishingpb.BossAttackSeatOutcome{
+			SeatIndex:       i,
+			PlayerId:        sr.playerID,
+			Guarded:         guarded,
+			CounterCoins:    counterCoins,
+			NewSpiritEnergy: sr.spiritEnergy,
+			FeverUntilMs:    sr.feverUntilMs,
+			PlayerCoins:     sr.coins,
+		})
+	}
+	return out
+}
+
 func (r *Room) startNewBountyLocked(nowMs uint64) *fishingpb.TableBountyInfo {
 	r.nextBountyID++
 	span := int(r.seaCfg.MaxSpecies - r.seaCfg.MinSpecies + 1)
@@ -1086,7 +1344,7 @@ func (r *Room) startNewBountyLocked(nowMs uint64) *fishingpb.TableBountyInfo {
 		BountyId:         r.nextBountyID,
 		TargetSpeciesIdx: sp.Index,
 		TargetActorId:    sp.ActorID,
-		TargetName:       sp.ActorID,
+		TargetName:       sp.Name,
 		RewardShells:     6,
 		RewardShards:     5,
 		ExpiresAtMs:      nowMs + BountyDurationMs,
@@ -1181,6 +1439,19 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			durMs = 28000
 		}
 
+		specialTag := fishingpb.FishSpecialTag_FISH_SPECIAL_NONE
+		if !sp.IsBoss {
+			roll := r.rng.Intn(100)
+			switch {
+			case roll < 7:
+				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING
+			case roll < 13:
+				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB
+			case roll < 21:
+				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY
+			}
+		}
+
 		info := &fishingpb.FishEntityInfo{
 			FishId:       fid,
 			SpeciesIndex: sp.Index,
@@ -1199,6 +1470,7 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			EndX:         ex,
 			EndY:         ey,
 			IsBounty:     r.activeBounty != nil && r.activeBounty.TargetSpeciesIdx == sp.Index,
+			SpecialTag:   specialTag,
 		}
 		r.fishes[fid] = &fishRecord{
 			info:        info,

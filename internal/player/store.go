@@ -540,11 +540,38 @@ func (s *Store) UseBagItem(playerID uint64, itemID string, count uint32) (Profil
 		p.Shards += gainShards
 		p.Bag["jade-shard"] += gainShards
 		msg = fmt.Sprintf("转化仙炮流光印获得 +%d 灵玉碎片", gainShards)
+	case "key":
+		gainCoins := int64(count) * 4500
+		gainJade := int64(count) * 20
+		gainShards := count * 10
+		p.Bag[itemID] -= count
+		p.Coins += gainCoins
+		p.Jade += gainJade
+		p.Shards += gainShards
+		p.Bag["jade-shard"] += gainShards
+		msg = fmt.Sprintf("开启龙宫秘藏获得 +%d 灵币、+%d 灵玉、+%d 灵玉碎片", gainCoins, gainJade, gainShards)
 	default:
 		return Profile{}, "", errors.New("该道具在渔场或炮台升级时直接使用")
 	}
 	s.persistLocked()
 	return cloneProfile(p), msg, nil
+}
+
+// ConsumeBagItem deducts a consumable item (e.g. "ice", "thunder") when casting
+// a fishing skill so players spend talismans from their bag before coins.
+func (s *Store) ConsumeBagItem(playerID uint64, itemID string, count uint32) bool {
+	if count == 0 || itemID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok || p.Bag[itemID] < count {
+		return false
+	}
+	p.Bag[itemID] -= count
+	s.persistLocked()
+	return true
 }
 
 func (s *Store) BuyShopItem(playerID uint64, shopID string, count uint32) (Profile, error) {
