@@ -13,6 +13,7 @@ import (
 
 	"buyu_fishing/internal/codec"
 	"buyu_fishing/internal/platform"
+	"buyu_fishing/internal/player"
 	"buyu_fishing/internal/room"
 	fishingpb "buyu_fishing/pb"
 	"google.golang.org/protobuf/proto"
@@ -25,11 +26,13 @@ type Config struct {
 	PublicHost   string
 	PublicWSTLS  bool
 	TicketSecret string
+	SavePath     string
 	Platform     platform.Bridge
 }
 
 type Server struct {
 	cfg     Config
+	store   *player.Store
 	manager *room.Manager
 
 	httpLn net.Listener
@@ -43,13 +46,16 @@ func New(cfg Config) *Server {
 	if cfg.PublicHost == "" {
 		cfg.PublicHost = "127.0.0.1"
 	}
+	store := player.NewStore(cfg.SavePath)
 	return &Server{
 		cfg:     cfg,
-		manager: room.NewManager(cfg.TicketSecret, cfg.Platform),
+		store:   store,
+		manager: room.NewManager(cfg.TicketSecret, cfg.Platform, store),
 	}
 }
 
 func (s *Server) Manager() *room.Manager { return s.manager }
+func (s *Server) Store() *player.Store   { return s.store }
 
 func (s *Server) Start() error {
 	var err error
@@ -67,13 +73,32 @@ func (s *Server) Start() error {
 	}
 
 	httpMux := http.NewServeMux()
-	httpMux.HandleFunc("/api/server-list", s.handleServerList)
-	httpMux.HandleFunc("/api/fishing/rooms", s.handleListRoomsHTTP)
-	httpMux.HandleFunc("/api/fishing/join-sea", s.handleJoinSeaHTTP)
 	httpMux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
 	})
+	httpMux.HandleFunc("/api/server-list", s.handleServerList)
+	httpMux.HandleFunc("/api/fishing/rooms", s.handleListRoomsHTTP)
+	httpMux.HandleFunc("/api/fishing/join-sea", s.handleJoinSeaHTTP)
+
+	// Full Meta-Game APIs backing all 31 UI screens across PC/Android/iOS/WebGL/WeChat
+	httpMux.HandleFunc("/api/player/login", s.handlePlayerLogin)
+	httpMux.HandleFunc("/api/player/profile", s.handleProfileUpdate)
+	httpMux.HandleFunc("/api/cannon/unlock", s.handleCannonUnlock)
+	httpMux.HandleFunc("/api/cannon/upgrade", s.handleCannonUpgrade)
+	httpMux.HandleFunc("/api/bag/use", s.handleBagUse)
+	httpMux.HandleFunc("/api/shop/catalog", s.handleShopCatalog)
+	httpMux.HandleFunc("/api/shop/buy", s.handleShopBuy)
+	httpMux.HandleFunc("/api/encyclopedia/claim", s.handleEncyclopediaClaim)
+	httpMux.HandleFunc("/api/task/claim", s.handleTaskClaim)
+	httpMux.HandleFunc("/api/achievement/claim", s.handleAchievementClaim)
+	httpMux.HandleFunc("/api/signin/claim", s.handleSignInClaim)
+	httpMux.HandleFunc("/api/event/claim", s.handleEventClaim)
+	httpMux.HandleFunc("/api/mail/claim", s.handleMailClaim)
+	httpMux.HandleFunc("/api/friends", s.handleFriendsList)
+	httpMux.HandleFunc("/api/friends/add", s.handleFriendsAdd)
+	httpMux.HandleFunc("/api/ranking", s.handleRanking)
+
 	s.httpSv = &http.Server{Handler: withCORS(httpMux)}
 
 	wsMux := http.NewServeMux()
@@ -124,14 +149,17 @@ func withCORS(next http.Handler) http.Handler {
 	})
 }
 
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
 func (s *Server) handleServerList(w http.ResponseWriter, r *http.Request) {
-	resp := map[string]any{
+	writeJSON(w, map[string]any{
 		"zones": []map[string]any{
 			{"zone_id": 1, "name": "灵海一区 · 蓬莱仙港", "status": "OPEN", "load_level": "SMOOTH", "recommended": true},
 		},
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(resp)
+	})
 }
 
 func (s *Server) handleListRoomsHTTP(w http.ResponseWriter, r *http.Request) {
@@ -141,9 +169,219 @@ func (s *Server) handleListRoomsHTTP(w http.ResponseWriter, r *http.Request) {
 			seaFilter = uint32(v)
 		}
 	}
-	rooms := s.manager.ListRooms(seaFilter)
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"rooms": rooms})
+	writeJSON(w, map[string]any{"rooms": s.manager.ListRooms(seaFilter)})
+}
+
+func (s *Server) handlePlayerLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID      uint64 `json:"player_id"`
+		DisplayName   string `json:"display_name"`
+		PortraitIndex uint32 `json:"portrait_index"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid json"})
+		return
+	}
+	if req.PlayerID == 0 {
+		req.PlayerID = uint64(10000 + time.Now().UnixNano()%89999)
+	}
+	prof := s.store.GetOrCreate(req.PlayerID, req.DisplayName, req.PortraitIndex)
+	writeJSON(w, map[string]any{
+		"code":    0,
+		"profile": prof,
+		"shop":    player.ShopCatalog,
+	})
+}
+
+func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID      uint64 `json:"player_id"`
+		DisplayName   string `json:"display_name"`
+		PortraitIndex uint32 `json:"portrait_index"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid json"})
+		return
+	}
+	prof, err := s.store.UpdateProfile(req.PlayerID, req.DisplayName, req.PortraitIndex)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleCannonUnlock(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		CannonID uint32 `json:"cannon_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.UnlockCannon(req.PlayerID, req.CannonID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleCannonUpgrade(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		CannonID uint32 `json:"cannon_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.UpgradeCannon(req.PlayerID, req.CannonID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleBagUse(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		ItemID   string `json:"item_id"`
+		Count    uint32 `json:"count"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, msg, err := s.store.UseBagItem(req.PlayerID, req.ItemID, req.Count)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleShopCatalog(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{"code": 0, "items": player.ShopCatalog})
+}
+
+func (s *Server) handleShopBuy(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		ShopID   string `json:"shop_id"`
+		Count    uint32 `json:"count"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.BuyShopItem(req.PlayerID, req.ShopID, req.Count)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleEncyclopediaClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID     uint64 `json:"player_id"`
+		SpeciesIndex uint32 `json:"species_index"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimEncyclopediaFirst(req.PlayerID, req.SpeciesIndex)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		TaskID   string `json:"task_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimTaskOrAchievement(req.PlayerID, req.TaskID, false)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleAchievementClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID      uint64 `json:"player_id"`
+		AchievementID string `json:"achievement_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimTaskOrAchievement(req.PlayerID, req.AchievementID, true)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleSignInClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		Day      int    `json:"day"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimSignIn(req.PlayerID, req.Day)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleEventClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		NodeID   int    `json:"node_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimEventNode(req.PlayerID, req.NodeID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleMailClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		MailID   uint64 `json:"mail_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	prof, err := s.store.ClaimMail(req.PlayerID, req.MailID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleFriendsList(w http.ResponseWriter, r *http.Request) {
+	pid, _ := strconv.ParseUint(r.URL.Query().Get("player_id"), 10, 64)
+	writeJSON(w, map[string]any{"code": 0, "friends": s.store.ListFriends(pid)})
+}
+
+func (s *Server) handleFriendsAdd(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		FriendID uint64 `json:"friend_id"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	list, err := s.store.AddFriend(req.PlayerID, req.FriendID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "friends": list})
+}
+
+func (s *Server) handleRanking(w http.ResponseWriter, r *http.Request) {
+	tab := r.URL.Query().Get("tab")
+	if tab == "" {
+		tab = "coins"
+	}
+	writeJSON(w, map[string]any{"code": 0, "tab": tab, "entries": s.store.Ranking(tab, 20)})
 }
 
 type joinSeaHTTPReq struct {
@@ -190,12 +428,10 @@ func (s *Server) handleJoinSeaHTTP(w http.ResponseWriter, r *http.Request) {
 		PreferredRoomId: body.PreferredRoomID,
 	}, s.cfg.PublicHost, s.TCPPort(), s.WSPort())
 	if err != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(joinSeaHTTPResp{Code: 500, Error: err.Error()})
+		writeJSON(w, joinSeaHTTPResp{Code: 500, Error: err.Error()})
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(joinSeaHTTPResp{
+	writeJSON(w, joinSeaHTTPResp{
 		Code:              0,
 		RoomID:            res.RoomId,
 		SeaZone:           uint32(res.SeaZone),
@@ -347,11 +583,16 @@ func (s *Server) runSessionLoop(sender room.Sender, nextFrame func() (codec.Fram
 					_ = sender.SendProto(errMsg)
 				}
 			}
+		case "fishing.FishingEmoteRequest", "FishingEmoteRequest":
+			var req fishingpb.FishingEmoteRequest
+			if proto.Unmarshal(frame.Payload, &req) == nil {
+				s.manager.HandleEmote(activeRoom, seatIdx, &req)
+			}
 		case "fishing.FishingLeaveTableRequest", "FishingLeaveTableRequest":
 			explicitLeave = true
-			finalCoins := s.manager.Detach(activeRoom, seatIdx, sender, true)
+			resp := s.manager.Detach(activeRoom, seatIdx, sender, true)
 			verified = false
-			_ = sender.SendProto(&fishingpb.FishingLeaveTableResponse{Success: true, FinalCoins: finalCoins})
+			_ = sender.SendProto(resp)
 			return
 		}
 	}

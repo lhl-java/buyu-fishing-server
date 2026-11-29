@@ -1,0 +1,842 @@
+package player
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type CannonState struct {
+	CannonID uint32 `json:"cannon_id"` // 1..6
+	Name     string `json:"name"`
+	Unlocked bool   `json:"unlocked"`
+	Level    uint32 `json:"level"`
+	PowerPct uint32 `json:"power_pct"` // Bonus capture power %
+}
+
+type EncyclopediaEntry struct {
+	SpeciesIndex uint32 `json:"species_index"`
+	ActorID      string `json:"actor_id"`
+	CaughtCount  uint32 `json:"caught_count"`
+	BestReward   int64  `json:"best_reward"`
+	ClaimedFirst bool   `json:"claimed_first"`
+}
+
+type TaskProgress struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Target      uint32 `json:"target"`
+	Current     uint32 `json:"current"`
+	RewardCoins int64  `json:"reward_coins"`
+	RewardShard uint32 `json:"reward_shards"`
+	Claimed     bool   `json:"claimed"`
+}
+
+type SignInDay struct {
+	Day        int    `json:"day"` // 1..7
+	Title      string `json:"title"`
+	IconID     string `json:"icon_id"`
+	Coins      int64  `json:"coins"`
+	Shards     uint32 `json:"shards"`
+	ItemID     string `json:"item_id,omitempty"`
+	ItemCount  uint32 `json:"item_count,omitempty"`
+	Claimed    bool   `json:"claimed"`
+}
+
+type EventNode struct {
+	NodeID       int    `json:"node_id"` // 1..5
+	Title        string `json:"title"`
+	RequiredFish uint32 `json:"required_fish"`
+	RewardCoins  int64  `json:"reward_coins"`
+	RewardShards uint32 `json:"reward_shards"`
+	RewardShells uint32 `json:"reward_shells"`
+	Claimed      bool   `json:"claimed"`
+}
+
+type MailItem struct {
+	MailID       uint64 `json:"mail_id"`
+	Title        string `json:"title"`
+	Body         string `json:"body"`
+	SentAtSec    int64  `json:"sent_at_sec"`
+	RewardCoins  int64  `json:"reward_coins"`
+	RewardShards uint32 `json:"reward_shards"`
+	RewardShells uint32 `json:"reward_shells"`
+	ItemID       string `json:"item_id,omitempty"`
+	ItemCount    uint32 `json:"item_count,omitempty"`
+	Claimed      bool   `json:"claimed"`
+}
+
+type ShopItem struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	IconID      string `json:"icon_id"`
+	Currency    string `json:"currency"` // "coins" | "jade" | "shells"
+	Price       int64  `json:"price"`
+	GrantItemID string `json:"grant_item_id"`
+	GrantCount  uint32 `json:"grant_count"`
+}
+
+type FriendEntry struct {
+	PlayerID      uint64 `json:"player_id"`
+	DisplayName   string `json:"display_name"`
+	PortraitIndex uint32 `json:"portrait_index"`
+	Online        bool   `json:"online"`
+	SeaZone       uint32 `json:"sea_zone"`
+	RoomID        uint64 `json:"room_id"`
+}
+
+type RankEntry struct {
+	Rank          int    `json:"rank"`
+	PlayerID      uint64 `json:"player_id"`
+	DisplayName   string `json:"display_name"`
+	PortraitIndex uint32 `json:"portrait_index"`
+	Score         int64  `json:"score"`
+}
+
+type Profile struct {
+	PlayerID       uint64                        `json:"player_id"`
+	DisplayName    string                        `json:"display_name"`
+	PortraitIndex  uint32                        `json:"portrait_index"`
+	Coins          int64                         `json:"coins"`
+	Jade           int64                         `json:"jade"`
+	Shards         uint32                        `json:"shards"`
+	Shells         uint32                        `json:"shells"`
+	EquippedCannon uint32                        `json:"equipped_cannon"`
+	TotalCaught    uint32                        `json:"total_caught"`
+	TotalShots     uint32                        `json:"total_shots"`
+	BossKills      uint32                        `json:"boss_kills"`
+	SkillCasts     uint32                        `json:"skill_casts"`
+	BiggestCatch   int64                         `json:"biggest_catch"`
+	SignInDaysDone int                           `json:"signin_days_done"`
+	Cannons        []CannonState                 `json:"cannons"`
+	Bag            map[string]uint32             `json:"bag"`
+	Encyclopedia   map[uint32]*EncyclopediaEntry `json:"encyclopedia"`
+	DailyTasks     []TaskProgress                `json:"daily_tasks"`
+	Achievements   []TaskProgress                `json:"achievements"`
+	SignIn         []SignInDay                   `json:"signin"`
+	EventNodes     []EventNode                   `json:"event_nodes"`
+	Mails          []MailItem                    `json:"mails"`
+	FriendIDs      []uint64                      `json:"friend_ids"`
+}
+
+type OnlinePresence struct {
+	Online  bool
+	SeaZone uint32
+	RoomID  uint64
+}
+
+type Store struct {
+	mu         sync.Mutex
+	savePath   string
+	players    map[uint64]*Profile
+	presence   map[uint64]OnlinePresence
+	nextMailID atomic.Uint64
+}
+
+var CannonNames = [6]string{"葫芦炮", "云纹炮", "莲华炮", "雷霆炮", "玄冰炮", "龙吟炮"}
+var CannonUnlockCosts = [6]struct {
+	Coins  int64
+	Shards uint32
+}{
+	{0, 0},
+	{2000, 10},
+	{5000, 25},
+	{12000, 50},
+	{25000, 80},
+	{50000, 120},
+}
+
+var ShopCatalog = []ShopItem{
+	{ID: "shop_ice", Title: "冰封符×3", Description: "冻结全桌鱼群5秒", IconID: "icons/ice", Currency: "coins", Price: 1200, GrantItemID: "ice", GrantCount: 3},
+	{ID: "shop_thunder", Title: "雷网符×3", Description: "连锁电击高倍鱼群", IconID: "icons/thunder", Currency: "coins", Price: 2400, GrantItemID: "thunder", GrantCount: 3},
+	{ID: "shop_shards", Title: "灵玉碎片×20", Description: "解锁与升阶仙炮必备材料", IconID: "icons/jade-shard", Currency: "coins", Price: 3000, GrantItemID: "jade-shard", GrantCount: 20},
+	{ID: "shop_key", Title: "龙宫秘钥×2", Description: "开启海宝灵箱", IconID: "icons/key", Currency: "jade", Price: 30, GrantItemID: "key", GrantCount: 2},
+	{ID: "shop_chest", Title: "仙海宝箱×1", Description: "开启可得大量灵币与灵玉碎片", IconID: "icons/chest", Currency: "shells", Price: 20, GrantItemID: "chest", GrantCount: 1},
+	{ID: "shop_skin", Title: "仙炮流光印×1", Description: "炮台进阶灵印（可兑换50灵玉碎片）", IconID: "icons/cannon-skin", Currency: "jade", Price: 80, GrantItemID: "cannon-skin", GrantCount: 1},
+}
+
+func NewStore(savePath string) *Store {
+	s := &Store{
+		savePath: savePath,
+		players:  make(map[uint64]*Profile),
+		presence: make(map[uint64]OnlinePresence),
+	}
+	s.nextMailID.Store(100)
+	if savePath != "" {
+		s.loadFromDisk()
+	}
+	return s
+}
+
+func (s *Store) loadFromDisk() {
+	raw, err := os.ReadFile(s.savePath)
+	if err != nil {
+		return
+	}
+	var loaded map[uint64]*Profile
+	if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+		s.players = loaded
+	}
+}
+
+func (s *Store) persistLocked() {
+	if s.savePath == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(s.savePath), 0o755)
+	raw, err := json.MarshalIndent(s.players, "", "  ")
+	if err == nil {
+		_ = os.WriteFile(s.savePath, raw, 0o644)
+	}
+}
+
+func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait uint32) *Profile {
+	if name == "" {
+		name = fmt.Sprintf("渔仙%d", playerID%10000)
+	}
+	cannons := make([]CannonState, 6)
+	for i := 0; i < 6; i++ {
+		cannons[i] = CannonState{
+			CannonID: uint32(i + 1),
+			Name:     CannonNames[i],
+			Unlocked: i == 0,
+			Level:    1,
+			PowerPct: uint32(i * 4),
+		}
+	}
+	now := time.Now().Unix()
+	p := &Profile{
+		PlayerID:       playerID,
+		DisplayName:    name,
+		PortraitIndex:  portrait % 6,
+		Coins:          20000,
+		Jade:           200,
+		Shards:         30,
+		Shells:         25,
+		EquippedCannon: 1,
+		Cannons:        cannons,
+		Bag: map[string]uint32{
+			"ice":        5,
+			"thunder":    3,
+			"jade-shard": 30,
+			"net":        5,
+			"key":        2,
+			"shell":      25,
+			"chest":      2,
+			"coin-pouch": 3,
+			"pearl":      2,
+		},
+		Encyclopedia: make(map[uint32]*EncyclopediaEntry),
+		DailyTasks: []TaskProgress{
+			{ID: "daily_shots_20", Title: "初试仙炮", Description: "在任意海域发射 20 发灵弹", Target: 20, RewardCoins: 2000, RewardShard: 5},
+			{ID: "daily_catch_15", Title: "满载而归", Description: "累计捕获 15 条灵鱼", Target: 15, RewardCoins: 3500, RewardShard: 10},
+			{ID: "daily_skill_3", Title: "仙法显威", Description: "释放 3 次捕鱼仙法技能", Target: 3, RewardCoins: 2500, RewardShard: 8},
+			{ID: "daily_boss_1", Title: "同桌共斗", Description: "参与击杀 1 次海域 Boss", Target: 1, RewardCoins: 10000, RewardShard: 25},
+		},
+		Achievements: []TaskProgress{
+			{ID: "ach_catch_50", Title: "灵海渔徒", Description: "生涯累计捕获 50 条鱼", Target: 50, RewardCoins: 8000, RewardShard: 15},
+			{ID: "ach_catch_300", Title: "四海仙渔", Description: "生涯累计捕获 300 条鱼", Target: 300, RewardCoins: 30000, RewardShard: 40},
+			{ID: "ach_species_12", Title: "图鉴初成", Description: "解锁 12 种不同鱼类图鉴", Target: 12, RewardCoins: 12000, RewardShard: 25},
+			{ID: "ach_boss_5", Title: "东海屠龙客", Description: "累计参与击杀 5 次海域 Boss", Target: 5, RewardCoins: 50000, RewardShard: 80},
+		},
+		SignIn: []SignInDay{
+			{Day: 1, Title: "第一日·灵币礼", IconID: "icons/coin", Coins: 3000},
+			{Day: 2, Title: "第二日·灵玉碎片", IconID: "icons/jade-shard", Shards: 15},
+			{Day: 3, Title: "第三日·冰封仙符", IconID: "icons/ice", ItemID: "ice", ItemCount: 5},
+			{Day: 4, Title: "第四日·金丝渔网", IconID: "icons/net", ItemID: "net", ItemCount: 5, Coins: 5000},
+			{Day: 5, Title: "第五日·龙宫秘钥", IconID: "icons/key", ItemID: "key", ItemCount: 3},
+			{Day: 6, Title: "第六日·东海灵珠", IconID: "icons/pearl", ItemID: "pearl", ItemCount: 3, Shards: 25},
+			{Day: 7, Title: "第七日·仙海大宝箱", IconID: "icons/chest", ItemID: "chest", ItemCount: 2, Coins: 15000},
+		},
+		EventNodes: []EventNode{
+			{NodeID: 1, Title: "蓬莱浅滩", RequiredFish: 5, RewardCoins: 3000, RewardShards: 8, RewardShells: 5},
+			{NodeID: 2, Title: "珊瑚灵礁", RequiredFish: 20, RewardCoins: 6000, RewardShards: 15, RewardShells: 10},
+			{NodeID: 3, Title: "归墟海眼", RequiredFish: 50, RewardCoins: 12000, RewardShards: 25, RewardShells: 15},
+			{NodeID: 4, Title: "玄鲸海域", RequiredFish: 100, RewardCoins: 25000, RewardShards: 40, RewardShells: 25},
+			{NodeID: 5, Title: "东海龙宫秘藏", RequiredFish: 200, RewardCoins: 60000, RewardShards: 80, RewardShells: 50},
+		},
+		Mails: []MailItem{
+			{
+				MailID: s.nextMailID.Add(1), Title: "欢迎来到《灵海仙渔》",
+				Body: "道友初入仙港，特赠启动灵币与灵玉碎片，祝四海丰收、同桌斩龙！",
+				SentAtSec: now, RewardCoins: 5000, RewardShards: 15, ItemID: "ice", ItemCount: 3,
+			},
+		},
+	}
+	s.players[playerID] = p
+	s.persistLocked()
+	return p
+}
+
+func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		p = s.newDefaultProfileLocked(playerID, name, portrait)
+	} else {
+		if name != "" && p.DisplayName == "" {
+			p.DisplayName = name
+		}
+	}
+	return cloneProfile(p)
+}
+
+func (s *Store) SetPresence(playerID uint64, online bool, seaZone uint32, roomID uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.presence[playerID] = OnlinePresence{Online: online, SeaZone: seaZone, RoomID: roomID}
+}
+
+func (s *Store) GetCannonLevelAndPower(playerID uint64, cannonID uint32) (uint32, uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok || cannonID < 1 || int(cannonID) > len(p.Cannons) {
+		return 1, 0
+	}
+	c := p.Cannons[cannonID-1]
+	return c.Level, c.PowerPct
+}
+
+func (s *Store) SyncCoins(playerID uint64, coins int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.players[playerID]; ok {
+		p.Coins = coins
+		s.persistLocked()
+	}
+}
+
+func (s *Store) RecordShot(playerID uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return
+	}
+	p.TotalShots++
+	for i := range p.DailyTasks {
+		if p.DailyTasks[i].ID == "daily_shots_20" && p.DailyTasks[i].Current < p.DailyTasks[i].Target {
+			p.DailyTasks[i].Current++
+		}
+	}
+}
+
+func (s *Store) RecordSkillCast(playerID uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return
+	}
+	p.SkillCasts++
+	for i := range p.DailyTasks {
+		if p.DailyTasks[i].ID == "daily_skill_3" && p.DailyTasks[i].Current < p.DailyTasks[i].Target {
+			p.DailyTasks[i].Current++
+		}
+	}
+}
+
+func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string, rewardCoins int64, isBoss bool, shards, shells uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		p = s.newDefaultProfileLocked(playerID, "", 0)
+	}
+	p.TotalCaught++
+	if rewardCoins > p.BiggestCatch {
+		p.BiggestCatch = rewardCoins
+	}
+	if shards > 0 {
+		p.Shards += shards
+		p.Bag["jade-shard"] += shards
+	}
+	if shells > 0 {
+		p.Shells += shells
+		p.Bag["shell"] += shells
+	}
+	if isBoss {
+		p.BossKills++
+		p.Bag["chest"]++
+	}
+
+	enc, exists := p.Encyclopedia[speciesIdx]
+	if !exists {
+		enc = &EncyclopediaEntry{SpeciesIndex: speciesIdx, ActorID: actorID}
+		p.Encyclopedia[speciesIdx] = enc
+	}
+	enc.CaughtCount++
+	if rewardCoins > enc.BestReward {
+		enc.BestReward = rewardCoins
+	}
+
+	for i := range p.DailyTasks {
+		t := &p.DailyTasks[i]
+		switch t.ID {
+		case "daily_catch_15":
+			if t.Current < t.Target {
+				t.Current++
+			}
+		case "daily_boss_1":
+			if isBoss && t.Current < t.Target {
+				t.Current++
+			}
+		}
+	}
+	speciesCount := uint32(len(p.Encyclopedia))
+	for i := range p.Achievements {
+		a := &p.Achievements[i]
+		switch a.ID {
+		case "ach_catch_50", "ach_catch_300":
+			a.Current = p.TotalCaught
+		case "ach_species_12":
+			a.Current = speciesCount
+		case "ach_boss_5":
+			a.Current = p.BossKills
+		}
+	}
+	s.persistLocked()
+}
+
+func (s *Store) SendMail(playerID uint64, title, body string, coins int64, shards, shells uint32, itemID string, itemCount uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return
+	}
+	p.Mails = append([]MailItem{{
+		MailID: s.nextMailID.Add(1), Title: title, Body: body, SentAtSec: time.Now().Unix(),
+		RewardCoins: coins, RewardShards: shards, RewardShells: shells, ItemID: itemID, ItemCount: itemCount,
+	}}, p.Mails...)
+	s.persistLocked()
+}
+
+func (s *Store) UpdateProfile(playerID uint64, displayName string, portrait uint32) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	if displayName != "" {
+		p.DisplayName = displayName
+	}
+	p.PortraitIndex = portrait % 6
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) UnlockCannon(playerID uint64, cannonID uint32) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	if cannonID < 1 || cannonID > 6 {
+		return Profile{}, errors.New("invalid cannon_id")
+	}
+	c := &p.Cannons[cannonID-1]
+	if c.Unlocked {
+		p.EquippedCannon = cannonID
+		s.persistLocked()
+		return cloneProfile(p), nil
+	}
+	cost := CannonUnlockCosts[cannonID-1]
+	if p.Coins < cost.Coins || p.Shards < cost.Shards {
+		return Profile{}, fmt.Errorf("需要 %d 灵币 + %d 灵玉碎片", cost.Coins, cost.Shards)
+	}
+	p.Coins -= cost.Coins
+	p.Shards -= cost.Shards
+	if p.Bag["jade-shard"] >= cost.Shards {
+		p.Bag["jade-shard"] -= cost.Shards
+	}
+	c.Unlocked = true
+	p.EquippedCannon = cannonID
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) UpgradeCannon(playerID uint64, cannonID uint32) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	if cannonID < 1 || cannonID > 6 {
+		return Profile{}, errors.New("invalid cannon_id")
+	}
+	c := &p.Cannons[cannonID-1]
+	if !c.Unlocked {
+		return Profile{}, errors.New("请先解锁该炮台")
+	}
+	if c.Level >= 10 {
+		return Profile{}, errors.New("炮台已达最高阶")
+	}
+	coinCost := int64(c.Level) * 1500
+	shardCost := c.Level * 8
+	if p.Coins < coinCost || p.Shards < shardCost {
+		return Profile{}, fmt.Errorf("升阶需要 %d 灵币 + %d 灵玉碎片", coinCost, shardCost)
+	}
+	p.Coins -= coinCost
+	p.Shards -= shardCost
+	if p.Bag["jade-shard"] >= shardCost {
+		p.Bag["jade-shard"] -= shardCost
+	}
+	c.Level++
+	c.PowerPct += 3
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) UseBagItem(playerID uint64, itemID string, count uint32) (Profile, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, "", errors.New("player not found")
+	}
+	if count == 0 {
+		count = 1
+	}
+	if p.Bag[itemID] < count {
+		return Profile{}, "", errors.New("背包道具数量不足")
+	}
+	var msg string
+	switch itemID {
+	case "coin-pouch":
+		gain := int64(count) * 2500
+		p.Bag[itemID] -= count
+		p.Coins += gain
+		msg = fmt.Sprintf("打开钱袋获得 +%d 灵币", gain)
+	case "chest":
+		gainCoins := int64(count) * 6000
+		gainShards := count * 12
+		p.Bag[itemID] -= count
+		p.Coins += gainCoins
+		p.Shards += gainShards
+		p.Bag["jade-shard"] += gainShards
+		msg = fmt.Sprintf("开启仙海宝箱获得 +%d 灵币、+%d 灵玉碎片", gainCoins, gainShards)
+	case "pearl":
+		gainJade := int64(count) * 25
+		p.Bag[itemID] -= count
+		p.Jade += gainJade
+		msg = fmt.Sprintf("炼化灵珠获得 +%d 灵玉", gainJade)
+	case "cannon-skin":
+		gainShards := count * 50
+		p.Bag[itemID] -= count
+		p.Shards += gainShards
+		p.Bag["jade-shard"] += gainShards
+		msg = fmt.Sprintf("转化仙炮流光印获得 +%d 灵玉碎片", gainShards)
+	default:
+		return Profile{}, "", errors.New("该道具在渔场或炮台升级时直接使用")
+	}
+	s.persistLocked()
+	return cloneProfile(p), msg, nil
+}
+
+func (s *Store) BuyShopItem(playerID uint64, shopID string, count uint32) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	if count == 0 {
+		count = 1
+	}
+	var item *ShopItem
+	for i := range ShopCatalog {
+		if ShopCatalog[i].ID == shopID {
+			item = &ShopCatalog[i]
+			break
+		}
+	}
+	if item == nil {
+		return Profile{}, errors.New("商品不存在")
+	}
+	totalCost := item.Price * int64(count)
+	switch item.Currency {
+	case "coins":
+		if p.Coins < totalCost {
+			return Profile{}, errors.New("灵币不足")
+		}
+		p.Coins -= totalCost
+	case "jade":
+		if p.Jade < totalCost {
+			return Profile{}, errors.New("灵玉不足")
+		}
+		p.Jade -= totalCost
+	case "shells":
+		if int64(p.Shells) < totalCost {
+			return Profile{}, errors.New("灵贝不足")
+		}
+		p.Shells -= uint32(totalCost)
+		if p.Bag["shell"] >= uint32(totalCost) {
+			p.Bag["shell"] -= uint32(totalCost)
+		}
+	}
+	grant := item.GrantCount * count
+	p.Bag[item.GrantItemID] += grant
+	if item.GrantItemID == "jade-shard" {
+		p.Shards += grant
+	}
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) ClaimEncyclopediaFirst(playerID uint64, speciesIdx uint32) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	enc, exists := p.Encyclopedia[speciesIdx]
+	if !exists || enc.CaughtCount == 0 {
+		return Profile{}, errors.New("尚未捕获该鱼种")
+	}
+	if enc.ClaimedFirst {
+		return Profile{}, errors.New("已领取首次图鉴奖励")
+	}
+	enc.ClaimedFirst = true
+	p.Jade += 15
+	p.Coins += 1500
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) ClaimTaskOrAchievement(playerID uint64, id string, isAchievement bool) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	list := p.DailyTasks
+	if isAchievement {
+		list = p.Achievements
+	}
+	for i := range list {
+		if list[i].ID == id {
+			if list[i].Claimed {
+				return Profile{}, errors.New("奖励已领取")
+			}
+			if list[i].Current < list[i].Target {
+				return Profile{}, errors.New("进度尚未达成")
+			}
+			list[i].Claimed = true
+			p.Coins += list[i].RewardCoins
+			p.Shards += list[i].RewardShard
+			p.Bag["jade-shard"] += list[i].RewardShard
+			s.persistLocked()
+			return cloneProfile(p), nil
+		}
+	}
+	return Profile{}, errors.New("未找到对应任务/成就")
+}
+
+func (s *Store) ClaimSignIn(playerID uint64, day int) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	if day < 1 || day > len(p.SignIn) {
+		return Profile{}, errors.New("无效签到天数")
+	}
+	d := &p.SignIn[day-1]
+	if d.Claimed {
+		return Profile{}, errors.New("该日已签到")
+	}
+	if day > p.SignInDaysDone+1 {
+		return Profile{}, errors.New("请按顺序领取前一日签到")
+	}
+	d.Claimed = true
+	p.SignInDaysDone = day
+	p.Coins += d.Coins
+	if d.Shards > 0 {
+		p.Shards += d.Shards
+		p.Bag["jade-shard"] += d.Shards
+	}
+	if d.ItemID != "" && d.ItemCount > 0 {
+		p.Bag[d.ItemID] += d.ItemCount
+	}
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) ClaimEventNode(playerID uint64, nodeID int) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	for i := range p.EventNodes {
+		n := &p.EventNodes[i]
+		if n.NodeID == nodeID {
+			if n.Claimed {
+				return Profile{}, errors.New("该海岛节点已领取")
+			}
+			if p.TotalCaught < n.RequiredFish {
+				return Profile{}, fmt.Errorf("需要累计捕鱼 %d 条", n.RequiredFish)
+			}
+			n.Claimed = true
+			p.Coins += n.RewardCoins
+			p.Shards += n.RewardShards
+			p.Bag["jade-shard"] += n.RewardShards
+			p.Shells += n.RewardShells
+			p.Bag["shell"] += n.RewardShells
+			s.persistLocked()
+			return cloneProfile(p), nil
+		}
+	}
+	return Profile{}, errors.New("节点不存在")
+}
+
+func (s *Store) ClaimMail(playerID uint64, mailID uint64) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return Profile{}, errors.New("player not found")
+	}
+	claimedAny := false
+	for i := range p.Mails {
+		m := &p.Mails[i]
+		if (mailID == 0 || m.MailID == mailID) && !m.Claimed {
+			m.Claimed = true
+			p.Coins += m.RewardCoins
+			p.Shards += m.RewardShards
+			p.Bag["jade-shard"] += m.RewardShards
+			p.Shells += m.RewardShells
+			p.Bag["shell"] += m.RewardShells
+			if m.ItemID != "" && m.ItemCount > 0 {
+				p.Bag[m.ItemID] += m.ItemCount
+			}
+			claimedAny = true
+		}
+	}
+	if !claimedAny {
+		return Profile{}, errors.New("没有可领取的邮件附件")
+	}
+	s.persistLocked()
+	return cloneProfile(p), nil
+}
+
+func (s *Store) AddFriend(playerID, friendID uint64) ([]FriendEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if playerID == friendID || friendID == 0 {
+		return nil, errors.New("无效好友 ID")
+	}
+	p, ok := s.players[playerID]
+	if !ok {
+		return nil, errors.New("player not found")
+	}
+	if _, exists := s.players[friendID]; !exists {
+		s.newDefaultProfileLocked(friendID, fmt.Sprintf("仙友%d", friendID%10000), uint32(friendID%6))
+	}
+	already := false
+	for _, id := range p.FriendIDs {
+		if id == friendID {
+			already = true
+			break
+		}
+	}
+	if !already {
+		p.FriendIDs = append(p.FriendIDs, friendID)
+		s.persistLocked()
+	}
+	return s.listFriendsLocked(p), nil
+}
+
+func (s *Store) ListFriends(playerID uint64) []FriendEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		return nil
+	}
+	return s.listFriendsLocked(p)
+}
+
+func (s *Store) listFriendsLocked(p *Profile) []FriendEntry {
+	out := make([]FriendEntry, 0, len(p.FriendIDs))
+	for _, fid := range p.FriendIDs {
+		fp, ok := s.players[fid]
+		if !ok {
+			continue
+		}
+		pr := s.presence[fid]
+		out = append(out, FriendEntry{
+			PlayerID:      fp.PlayerID,
+			DisplayName:   fp.DisplayName,
+			PortraitIndex: fp.PortraitIndex,
+			Online:        pr.Online,
+			SeaZone:       pr.SeaZone,
+			RoomID:        pr.RoomID,
+		})
+	}
+	return out
+}
+
+func (s *Store) Ranking(tab string, limit int) []RankEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if limit <= 0 {
+		limit = 20
+	}
+	list := make([]RankEntry, 0, len(s.players))
+	for _, p := range s.players {
+		var score int64
+		switch tab {
+		case "captures":
+			score = int64(p.TotalCaught)
+		case "biggest":
+			score = p.BiggestCatch
+		default:
+			score = p.Coins
+		}
+		list = append(list, RankEntry{
+			PlayerID:      p.PlayerID,
+			DisplayName:   p.DisplayName,
+			PortraitIndex: p.PortraitIndex,
+			Score:         score,
+		})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Score != list[j].Score {
+			return list[i].Score > list[j].Score
+		}
+		return list[i].PlayerID < list[j].PlayerID
+	})
+	if len(list) > limit {
+		list = list[:limit]
+	}
+	for i := range list {
+		list[i].Rank = i + 1
+	}
+	return list
+}
+
+func cloneProfile(p *Profile) Profile {
+	raw, _ := json.Marshal(p)
+	var cp Profile
+	_ = json.Unmarshal(raw, &cp)
+	return cp
+}

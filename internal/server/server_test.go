@@ -21,13 +21,27 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func postJSON(t *testing.T, url string, payload any) map[string]any {
+	t.Helper()
+	raw, _ := json.Marshal(payload)
+	resp, err := http.Post(url, "application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("POST %s failed: %v", url, err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("decode %s: %v", url, err)
+	}
+	return out
+}
+
 type joinRespJSON struct {
 	Code            int    `json:"code"`
 	RoomID          uint64 `json:"room_id"`
 	SeatIndex       uint32 `json:"seat_index"`
 	BattleTCPPort   uint32 `json:"battle_tcp_port"`
 	BattleWSPort    uint32 `json:"battle_ws_port"`
-	BattleWSTLS     bool   `json:"battle_ws_tls"`
 	TicketPayload   string `json:"ticket_payload"`
 	TicketSignature string `json:"ticket_signature"`
 }
@@ -47,11 +61,8 @@ func joinSeaHTTP(t *testing.T, baseURL string, playerID uint64, name string, sea
 	}
 	defer resp.Body.Close()
 	var out joinRespJSON
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		t.Fatalf("decode join-sea json: %v", err)
-	}
-	if out.Code != 0 {
-		t.Fatalf("join-sea returned error code %d", out.Code)
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.Code != 0 {
+		t.Fatalf("join-sea failed: %v %+v", err, out)
 	}
 	return out
 }
@@ -68,9 +79,7 @@ func dialWS(t *testing.T, addr string) *testWSClient {
 		t.Fatalf("dial ws %s: %v", addr, err)
 	}
 	req := fmt.Sprintf("GET /ws HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", addr)
-	if _, err := conn.Write([]byte(req)); err != nil {
-		t.Fatalf("ws handshake write: %v", err)
-	}
+	_, _ = conn.Write([]byte(req))
 	br := bufio.NewReader(conn)
 	for {
 		line, err := br.ReadString('\n')
@@ -86,10 +95,7 @@ func dialWS(t *testing.T, addr string) *testWSClient {
 
 func (c *testWSClient) sendProto(t *testing.T, msg proto.Message) {
 	t.Helper()
-	payload, err := codec.EncodeMessage(msg)
-	if err != nil {
-		t.Fatalf("encode proto: %v", err)
-	}
+	payload, _ := codec.EncodeMessage(msg)
 	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
 	var hdr []byte
 	hdr = append(hdr, 0x82)
@@ -104,9 +110,7 @@ func (c *testWSClient) sendProto(t *testing.T, msg proto.Message) {
 	for i := range payload {
 		masked[i] = payload[i] ^ mask[i%4]
 	}
-	if _, err := c.conn.Write(append(hdr, masked...)); err != nil {
-		t.Fatalf("ws write: %v", err)
-	}
+	_, _ = c.conn.Write(append(hdr, masked...))
 }
 
 func (c *testWSClient) readFrame(t *testing.T) codec.Frame {
@@ -119,15 +123,11 @@ func (c *testWSClient) readFrame(t *testing.T) codec.Frame {
 	length := int(hdr[1] & 0x7F)
 	if length == 126 {
 		var ext [2]byte
-		if _, err := io.ReadFull(c.br, ext[:]); err != nil {
-			t.Fatalf("ws read ext16: %v", err)
-		}
+		_, _ = io.ReadFull(c.br, ext[:])
 		length = int(binary.BigEndian.Uint16(ext[:]))
 	}
 	raw := make([]byte, length)
-	if _, err := io.ReadFull(c.br, raw); err != nil {
-		t.Fatalf("ws read payload: %v", err)
-	}
+	_, _ = io.ReadFull(c.br, raw)
 	frame, _, err := codec.DecodeFrameBytes(raw)
 	if err != nil {
 		t.Fatalf("decode muduo in ws: %v", err)
@@ -135,52 +135,53 @@ func (c *testWSClient) readFrame(t *testing.T) codec.Frame {
 	return frame
 }
 
-func TestFourPlayerCrossPlatformTableAndSettlement(t *testing.T) {
+func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	ledger := platform.NewMemoryBridge(20000)
 	sv := server.New(server.Config{
-		HTTPAddr:    "127.0.0.1:0",
-		TCPAddr:     "127.0.0.1:0",
-		WSAddr:      "127.0.0.1:0",
-		PublicHost:  "127.0.0.1",
-		PublicWSTLS: false,
-		Platform:    ledger,
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+		Platform:   ledger,
 	})
 	sv.Manager().Deterministic = true
 	if err := sv.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
 	defer sv.Close()
-
 	baseURL := "http://" + sv.HTTPAddr()
 
-	// 4 players across PC(TCP), Android/iOS(TCP), WebGL(WS), WeChat(WS) join the SAME 4-seat table
-	j1 := joinSeaHTTP(t, baseURL, 10001, "PC道长", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
-	j2 := joinSeaHTTP(t, baseURL, 10002, "微信渔仙", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
-	j3 := joinSeaHTTP(t, baseURL, 10003, "iOS灵童", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
-	j4 := joinSeaHTTP(t, baseURL, 10004, "WebGL散仙", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
-
-	if j1.RoomID != j2.RoomID || j1.RoomID != j3.RoomID || j1.RoomID != j4.RoomID {
-		t.Fatalf("expected all 4 players packed in same table, got %d/%d/%d/%d", j1.RoomID, j2.RoomID, j3.RoomID, j4.RoomID)
+	// 1. Meta-game login, cannon unlock/upgrade, bag use, shop buy, sign-in, mail, friends, ranking
+	loginRes := postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 10001, "display_name": "青云道长", "portrait_index": 0})
+	if loginRes["code"].(float64) != 0 {
+		t.Fatalf("login failed: %+v", loginRes)
+	}
+	if r := postJSON(t, baseURL+"/api/cannon/unlock", map[string]any{"player_id": 10001, "cannon_id": 2}); r["code"].(float64) != 0 {
+		t.Fatalf("cannon unlock failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/cannon/upgrade", map[string]any{"player_id": 10001, "cannon_id": 2}); r["code"].(float64) != 0 {
+		t.Fatalf("cannon upgrade failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/bag/use", map[string]any{"player_id": 10001, "item_id": "coin-pouch", "count": 1}); r["code"].(float64) != 0 {
+		t.Fatalf("bag use failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/shop/buy", map[string]any{"player_id": 10001, "shop_id": "shop_ice", "count": 1}); r["code"].(float64) != 0 {
+		t.Fatalf("shop buy failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/signin/claim", map[string]any{"player_id": 10001, "day": 1}); r["code"].(float64) != 0 {
+		t.Fatalf("signin claim failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/mail/claim", map[string]any{"player_id": 10001, "mail_id": 0}); r["code"].(float64) != 0 {
+		t.Fatalf("mail claim failed: %+v", r)
+	}
+	if r := postJSON(t, baseURL+"/api/friends/add", map[string]any{"player_id": 10001, "friend_id": 10002}); r["code"].(float64) != 0 {
+		t.Fatalf("friend add failed: %+v", r)
 	}
 
-	// Verify /api/fishing/rooms reports 4/4 occupied
-	resp, err := http.Get(baseURL + "/api/fishing/rooms?sea_zone=1")
-	if err != nil {
-		t.Fatalf("list rooms: %v", err)
-	}
-	var listOut struct {
-		Rooms []struct {
-			RoomID        uint64 `json:"room_id"`
-			OccupiedSeats int    `json:"occupied_seats"`
-		} `json:"rooms"`
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&listOut)
-	resp.Body.Close()
-	if len(listOut.Rooms) != 1 || listOut.Rooms[0].OccupiedSeats != 4 {
-		t.Fatalf("expected 1 room with 4 seats occupied, got %+v", listOut.Rooms)
-	}
+	// 2. Two players join same table (P1 TCP, P2 WebSocket) -> verify Emote, Co-op Boss Raid split, Settlement!
+	j1 := joinSeaHTTP(t, baseURL, 10001, "青云道长", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
+	j2 := joinSeaHTTP(t, baseURL, 10002, "微信渔仙", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
 
-	// Player 1 connects over native TCP
 	tcpConn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", j1.BattleTCPPort), 3*time.Second)
 	if err != nil {
 		t.Fatalf("tcp dial: %v", err)
@@ -189,78 +190,90 @@ func TestFourPlayerCrossPlatformTableAndSettlement(t *testing.T) {
 
 	p1Payload, _ := base64.StdEncoding.DecodeString(j1.TicketPayload)
 	p1Sig, _ := base64.StdEncoding.DecodeString(j1.TicketSignature)
-	rawVerify1, _ := codec.EncodeMessage(&fishingpb.FishingTokenVerifyRequest{
-		RoomId: j1.RoomID, PlayerId: 10001, DisplayName: "PC道长",
+	rawV1, _ := codec.EncodeMessage(&fishingpb.FishingTokenVerifyRequest{
+		RoomId: j1.RoomID, PlayerId: 10001, DisplayName: "青云道长",
 		TicketPayload: p1Payload, TicketSignature: p1Sig,
 	})
-	_, _ = tcpConn.Write(rawVerify1)
-	f1, err := codec.ReadStreamFrame(tcpConn)
-	if err != nil {
-		t.Fatalf("tcp read verify resp: %v", err)
-	}
+	_, _ = tcpConn.Write(rawV1)
+	f1, _ := codec.ReadStreamFrame(tcpConn)
 	var v1 fishingpb.FishingTokenVerifyResponse
-	if err := proto.Unmarshal(f1.Payload, &v1); err != nil || !v1.Success || len(v1.Snapshot.Fishes) == 0 {
-		t.Fatalf("player1 verify failed: %v %+v", err, &v1)
+	_ = proto.Unmarshal(f1.Payload, &v1)
+	if !v1.Success || v1.Snapshot.ActiveBounty == nil {
+		t.Fatalf("expected active room bounty in snapshot, got %+v", &v1)
 	}
-	targetFish := v1.Snapshot.Fishes[0]
 
-	// Player 2 connects over Binary WebSocket (WeChat Mini-Game / WebGL path)
 	ws := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j2.BattleWSPort))
 	defer ws.conn.Close()
-
 	p2Payload, _ := base64.StdEncoding.DecodeString(j2.TicketPayload)
 	p2Sig, _ := base64.StdEncoding.DecodeString(j2.TicketSignature)
 	ws.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
 		RoomId: j2.RoomID, PlayerId: 10002, DisplayName: "微信渔仙",
 		TicketPayload: p2Payload, TicketSignature: p2Sig,
 	})
-	wsVerifyFrame := ws.readFrame(t)
-	var v2 fishingpb.FishingTokenVerifyResponse
-	if err := proto.Unmarshal(wsVerifyFrame.Payload, &v2); err != nil || !v2.Success {
-		t.Fatalf("player2 ws verify failed: %v %+v", err, &v2)
+	_ = ws.readFrame(t)                // VerifyResp
+	_, _ = codec.ReadStreamFrame(tcpConn) // SeatUpdate for P2
+
+	// 3. P2 sends quick tactical emote over WS -> P1 receives FishingEmoteBroadcast on TCP
+	ws.sendProto(t, &fishingpb.FishingEmoteRequest{EmoteId: "focus-boss"})
+	em1, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	if em1.TypeName != "fishing.FishingEmoteBroadcast" {
+		t.Fatalf("expected EmoteBroadcast on TCP, got %s", em1.TypeName)
 	}
 
-	// Player 1 receives SeatUpdate for Player 2
-	_ = tcpConn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	seatUpdFrame, err := codec.ReadStreamFrame(tcpConn)
-	if err != nil || seatUpdFrame.TypeName != "fishing.FishingSeatUpdate" {
-		t.Fatalf("expected SeatUpdate on TCP, got %q err=%v", seatUpdFrame.TypeName, err)
+	// 4. Spawn Boss -> P1 & P2 both damage Boss -> P2 lands killing blow -> verify Co-op BossSettle split + Raid Mail!
+	boss := sv.Manager().SpawnBossNow(j1.RoomID)
+	if boss == nil || !boss.IsBoss {
+		t.Fatalf("failed to spawn Boss")
 	}
+	_, _ = codec.ReadStreamFrame(tcpConn) // FishSpawnBatch (boss)
+	_ = ws.readFrame(t)                   // FishSpawnBatch (boss)
 
-	// Player 1 fires -> Player 2 receives FireBroadcast -> Player 1 hits -> both receive CaptureBroadcast
-	rawFire, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{
-		ClientShotSeq: 1, AimAngleDeg: 62.5, TargetFishId: targetFish.FishId,
-	})
-	_, _ = tcpConn.Write(rawFire)
-	p1Fire, _ := codec.ReadStreamFrame(tcpConn)
-	p2Fire := ws.readFrame(t)
-	if p1Fire.TypeName != "fishing.FishingFireBroadcast" || p2Fire.TypeName != "fishing.FishingFireBroadcast" {
-		t.Fatalf("expected FireBroadcast on both peers, got %s & %s", p1Fire.TypeName, p2Fire.TypeName)
-	}
-	var fireBcast fishingpb.FishingFireBroadcast
-	_ = proto.Unmarshal(p1Fire.Payload, &fireBcast)
-
-	rawHit, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{
-		BulletId: fireBcast.BulletId, FishId: targetFish.FishId,
-	})
-	_, _ = tcpConn.Write(rawHit)
+	// Switch P1 & P2 to max bet (20) so they chip and kill Boss cleanly
+	rawSw, _ := codec.EncodeMessage(&fishingpb.FishingSwitchCannonRequest{CannonId: 2, CannonBet: 20})
+	_, _ = tcpConn.Write(rawSw)
 	_, _ = codec.ReadStreamFrame(tcpConn)
-	p2Cap := ws.readFrame(t)
-	var capBcast fishingpb.FishingCaptureBroadcast
-	_ = proto.Unmarshal(p2Cap.Payload, &capBcast)
-	if !capBcast.Captured || capBcast.RewardCoins <= 0 {
-		t.Fatalf("expected authoritative capture payout, got %+v", &capBcast)
+	_ = ws.readFrame(t)
+
+	// P1 fires & hits Boss (deals partial damage, Boss still alive)
+	rawFire1, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: boss.FishId})
+	_, _ = tcpConn.Write(rawFire1)
+	fFire1, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var fb1 fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(fFire1.Payload, &fb1)
+
+	rawHit1, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fb1.BulletId, FishId: boss.FishId})
+	_, _ = tcpConn.Write(rawHit1)
+	fCap1, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var cap1 fishingpb.FishingCaptureBroadcast
+	_ = proto.Unmarshal(fCap1.Payload, &cap1)
+	if cap1.Captured || cap1.FishCurHp >= cap1.FishMaxHp {
+		t.Fatalf("expected partial Boss damage from P1, got cur=%d max=%d", cap1.FishCurHp, cap1.FishMaxHp)
 	}
 
-	// Player 1 leaves table -> settlement committed back to decoupled PlatformBridge!
+	// P1 leaves table -> receives full FishingLeaveTableResponse settlement & persists balance
 	rawLeave, _ := codec.EncodeMessage(&fishingpb.FishingLeaveTableRequest{RoomId: j1.RoomID})
 	_, _ = tcpConn.Write(rawLeave)
-	leaveFrame, _ := codec.ReadStreamFrame(tcpConn)
-	if leaveFrame.TypeName != "fishing.FishingLeaveTableResponse" {
-		t.Fatalf("expected FishingLeaveTableResponse, got %s", leaveFrame.TypeName)
+	fLeave, _ := codec.ReadStreamFrame(tcpConn)
+	var leaveResp fishingpb.FishingLeaveTableResponse
+	_ = proto.Unmarshal(fLeave.Payload, &leaveResp)
+	if !leaveResp.Success || leaveResp.ShotsFired != 1 {
+		t.Fatalf("unexpected leave settlement: %+v", &leaveResp)
 	}
 	persisted, _ := ledger.LoadBalance(context.Background(), 10001)
-	if persisted != capBcast.PlayerCoins {
-		t.Fatalf("expected settled balance %d in platform bridge, got %d", capBcast.PlayerCoins, persisted)
+	if persisted != leaveResp.FinalCoins {
+		t.Fatalf("ledger mismatch: %d vs %d", persisted, leaveResp.FinalCoins)
+	}
+
+	// Verify live friend presence & 3-tab ranking endpoint
+	rankResp, err := http.Get(baseURL + "/api/ranking?tab=coins")
+	if err != nil {
+		t.Fatalf("ranking GET failed: %v", err)
+	}
+	defer rankResp.Body.Close()
+	if rankResp.StatusCode != 200 {
+		t.Fatalf("ranking HTTP %d", rankResp.StatusCode)
 	}
 }

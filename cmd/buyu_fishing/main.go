@@ -13,13 +13,14 @@ import (
 )
 
 func main() {
-	httpAddr := flag.String("http", ":8081", "HTTP match & room query listen address")
+	httpAddr := flag.String("http", ":8081", "HTTP match, meta-game & room query listen address")
 	tcpAddr := flag.String("tcp", ":19100", "Native TCP fishing battle server listen address (PC/Android/iOS)")
 	wsAddr := flag.String("ws", ":19101", "Binary WebSocket fishing battle server listen address (WebGL/WeChat Mini-Game)")
 	publicHost := flag.String("host", "127.0.0.1", "Public host advertised to clients")
 	publicWSTLS := flag.Bool("ws-tls", false, "Advertise wss:// to WebGL/WeChat clients (behind TLS proxy)")
 	secret := flag.String("secret", "buyu-dev-fishing-ticket-secret", "HMAC-SHA256 room ticket secret")
-	platformURL := flag.String("platform-url", "", "Optional xuanming-server-mmo platform ledger base URL (blank = built-in memory ledger)")
+	savePath := flag.String("save", "data/players.json", "Local JSON persistence path for player meta-game state")
+	platformURL := flag.String("platform-url", "", "Optional xuanming-server-mmo platform ledger base URL")
 	platformKey := flag.String("platform-key", "", "Optional internal API key for platform ledger")
 	flag.Parse()
 
@@ -39,6 +40,7 @@ func main() {
 		PublicHost:   *publicHost,
 		PublicWSTLS:  *publicWSTLS,
 		TicketSecret: *secret,
+		SavePath:     *savePath,
 		Platform:     bridge,
 	})
 	if err := sv.Start(); err != nil {
@@ -46,8 +48,8 @@ func main() {
 	}
 	defer sv.Close()
 
-	log.Printf("buyu-fishing-server (independent multiplayer battle server) listening:")
-	log.Printf("  HTTP Match/Rooms : http://%s%s", *publicHost, *httpAddr)
+	log.Printf("buyu-fishing-server (independent 5-platform multiplayer battle + meta server) listening:")
+	log.Printf("  HTTP Match/Meta  : http://%s%s", *publicHost, *httpAddr)
 	log.Printf("  TCP (PC/iOS/And) : tcp://%s:%d", *publicHost, sv.TCPPort())
 	log.Printf("  WS (WebGL/WeChat): ws://%s:%d/ws (tls=%v)", *publicHost, sv.WSPort(), *publicWSTLS)
 

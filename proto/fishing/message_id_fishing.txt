@@ -1,5 +1,4 @@
 # Isolated message ID registry for Buyu multiplayer fishing (50000..50999).
-# Kept separate from upstream proto/message_id.txt (1..603+) to prevent merge conflicts.
 50001=FishingJoinSeaRequest
 50002=FishingJoinSeaResponse
 50003=FishingLeaveTableRequest
@@ -19,3 +18,7 @@
 50028=FishingCastSkillRequest
 50029=FishingSkillBroadcast
 50030=FishingErrorNotify
+50031=FishingEmoteRequest
+50032=FishingEmoteBroadcast
+50033=FishingBountyNotify
+50034=FishingBossSettleBroadcast

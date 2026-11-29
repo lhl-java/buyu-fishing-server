@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand"
 	"sort"
 	"sync"
@@ -14,19 +15,32 @@ import (
 	"time"
 
 	"buyu_fishing/internal/platform"
+	"buyu_fishing/internal/player"
 	fishingpb "buyu_fishing/pb"
 	"google.golang.org/protobuf/proto"
 )
 
 const (
-	MaxSeatsPerRoom   = 4
-	DefaultStartCoins = int64(20000)
-	TicketTTLSec      = 120
-	FreezeDurationMs  = 5000
-	GuardDurationMs   = 10000
-	MaxActiveFishes   = 18
-	MinFireIntervalMs = 80 // Anti-cheat server-side fire rate cap (~12.5 shots/sec max)
+	MaxSeatsPerRoom        = 4
+	DefaultStartCoins      = int64(20000)
+	TicketTTLSec           = 120
+	FreezeDurationMs       = 5000
+	GuardDurationMs        = 10000
+	FeverDurationMs        = 8000
+	BountyDurationMs       = 45000
+	MaxActiveFishes        = 20
+	MinFireIntervalMs      = 80
+	MinFeverFireIntervalMs = 45
 )
+
+var QuickEmoteTexts = map[string]string{
+	"focus-boss": "集火 Boss！别放跑了！",
+	"ice-now":    "快放冰封定住鱼群！",
+	"nice":       "好枪法，漂亮！",
+	"haha":       "哈哈，大丰收！",
+	"thanks":     "多谢道友相助！",
+	"hold-on":    "稳住炮倍，鱼潮快来了！",
+}
 
 type Sender interface {
 	SendProto(msg proto.Message) error
@@ -43,21 +57,39 @@ type RoomSummary struct {
 	MaxBet        uint32 `json:"max_bet"`
 }
 
+type catchBucket struct {
+	actorID    string
+	count      uint32
+	totalCoins int64
+}
+
 type seatRecord struct {
-	occupied      bool
-	playerID      uint64
-	displayName   string
-	portraitIndex uint32
-	cannonID      uint32
-	cannonBet     uint32
-	initialCoins  int64
-	coins         int64
-	aimAngleDeg   float32
-	online        bool
-	guardUntilMs  uint64
-	lockedFishID  uint64
-	lastFireMs    uint64
-	sender        Sender
+	occupied       bool
+	playerID       uint64
+	displayName    string
+	portraitIndex  uint32
+	cannonID       uint32
+	cannonLevel    uint32
+	cannonPowerPct uint32
+	cannonBet      uint32
+	initialCoins   int64
+	coins          int64
+	aimAngleDeg    float32
+	online         bool
+	guardUntilMs   uint64
+	lockedFishID   uint64
+	spiritEnergy   uint32
+	feverUntilMs   uint64
+	comboCount     uint32
+	lastFireMs     uint64
+	shotsFired     uint32
+	coinsSpent     int64
+	coinsWon       int64
+	shardsGained   uint32
+	shellsGained   uint32
+	totalCaught    uint32
+	catches        map[uint32]*catchBucket
+	sender         Sender
 }
 
 type bulletRecord struct {
@@ -65,13 +97,16 @@ type bulletRecord struct {
 	seatIndex uint32
 	playerID  uint64
 	bet       uint32
+	powerPct  uint32
+	fever     bool
 	expiresAt time.Time
 }
 
 type fishRecord struct {
-	info      *fishingpb.FishEntityInfo
-	species   FishSpecies
-	expiresAt time.Time
+	info        *fishingpb.FishEntityInfo
+	species     FishSpecies
+	expiresAt   time.Time
+	bossDamages map[uint64]uint32 // playerID -> cumulative damage on Boss
 }
 
 type Room struct {
@@ -81,17 +116,20 @@ type Room struct {
 	seats         [MaxSeatsPerRoom]seatRecord
 	fishes        map[uint64]*fishRecord
 	bullets       map[uint64]*bulletRecord
+	activeBounty  *fishingpb.TableBountyInfo
 	frozenUntilMs uint64
 	waveCount     uint64
 	rng           *rand.Rand
 	nextFishID    uint64
 	nextBulletID  uint64
+	nextBountyID  uint64
 }
 
 type Manager struct {
 	mu            sync.Mutex
 	secret        []byte
 	bridge        platform.Bridge
+	store         *player.Store
 	rooms         map[uint64]*Room
 	nextRoomID    atomic.Uint64
 	settleSeq     atomic.Uint64
@@ -100,16 +138,20 @@ type Manager struct {
 	Deterministic bool
 }
 
-func NewManager(ticketSecret string, bridge platform.Bridge) *Manager {
+func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store) *Manager {
 	if ticketSecret == "" {
 		ticketSecret = "buyu-dev-fishing-ticket-secret"
 	}
 	if bridge == nil {
 		bridge = platform.NewMemoryBridge(DefaultStartCoins)
 	}
+	if store == nil {
+		store = player.NewStore("")
+	}
 	m := &Manager{
 		secret: []byte(ticketSecret),
 		bridge: bridge,
+		store:  store,
 		rooms:  make(map[uint64]*Room),
 		stopCh: make(chan struct{}),
 	}
@@ -117,6 +159,8 @@ func NewManager(ticketSecret string, bridge platform.Bridge) *Manager {
 	go m.waveLoop()
 	return m
 }
+
+func (m *Manager) Store() *player.Store { return m.store }
 
 func (m *Manager) Stop() {
 	m.stopOnce.Do(func() { close(m.stopCh) })
@@ -171,10 +215,15 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		cfg = SeaConfigs[seaZone]
 	}
 
+	prof := m.store.GetOrCreate(req.PlayerId, req.DisplayName, req.PortraitIndex)
 	startCoins, err := m.bridge.LoadBalance(ctx, req.PlayerId)
 	if err != nil {
-		return nil, fmt.Errorf("load balance: %w", err)
+		startCoins = prof.Coins
 	}
+	if prof.Coins > 0 && startCoins == DefaultStartCoins && prof.Coins != DefaultStartCoins {
+		startCoins = prof.Coins
+	}
+	cLevel, cPower := m.store.GetCannonLevelAndPower(req.PlayerId, prof.EquippedCannon)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -182,7 +231,6 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 	var chosen *Room
 	var seatIdx uint32
 
-	// 1. Reconnect to existing seat if already in target room/sea
 	for _, r := range m.rooms {
 		r.mu.Lock()
 		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
@@ -200,7 +248,6 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		}
 	}
 
-	// 2. Join preferred friend/team room if specified and has an open seat
 	if chosen == nil && req.PreferredRoomId != 0 {
 		if r, exists := m.rooms[req.PreferredRoomId]; exists {
 			r.mu.Lock()
@@ -208,7 +255,7 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 				if !r.seats[i].occupied {
 					chosen = r
 					seatIdx = i
-					r.reserveSeatLocked(i, req.PlayerId, req.DisplayName, req.PortraitIndex, startCoins)
+					r.reserveSeatLocked(i, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
 					break
 				}
 			}
@@ -216,7 +263,6 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		}
 	}
 
-	// 3. Pack into first open 4-player table in same sea zone
 	if chosen == nil {
 		for _, r := range m.rooms {
 			if r.seaCfg.Zone != seaZone {
@@ -227,7 +273,7 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 				if !r.seats[i].occupied {
 					chosen = r
 					seatIdx = i
-					r.reserveSeatLocked(i, req.PlayerId, req.DisplayName, req.PortraitIndex, startCoins)
+					r.reserveSeatLocked(i, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
 					break
 				}
 			}
@@ -238,7 +284,6 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		}
 	}
 
-	// 4. Open a fresh 4-player table
 	if chosen == nil {
 		id := m.nextRoomID.Add(1)
 		r := &Room{
@@ -248,8 +293,10 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 			bullets: make(map[uint64]*bulletRecord),
 			rng:     rand.New(rand.NewSource(time.Now().UnixNano() + int64(id))),
 		}
-		r.reserveSeatLocked(0, req.PlayerId, req.DisplayName, req.PortraitIndex, startCoins)
-		r.spawnWaveLocked(m.nowMs(), 8, false)
+		r.reserveSeatLocked(0, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
+		nowMs := m.nowMs()
+		r.spawnWaveLocked(nowMs, 8, false)
+		r.startNewBountyLocked(nowMs)
 		m.rooms[id] = r
 		chosen = r
 		seatIdx = 0
@@ -269,6 +316,26 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		TicketSignature:   sig,
 		TicketDeadlineSec: deadline,
 	}, nil
+}
+
+// SpawnBossNow is an explicit helper (used by waves and tests) to trigger a Co-op Boss raid.
+func (m *Manager) SpawnBossNow(roomID uint64) *fishingpb.FishEntityInfo {
+	m.mu.Lock()
+	r, ok := m.rooms[roomID]
+	m.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	nowMs := m.nowMs()
+	r.mu.Lock()
+	batch := r.spawnWaveLocked(nowMs, 1, true)
+	targets := r.allSendersLocked()
+	r.mu.Unlock()
+	if len(batch.Fishes) == 0 {
+		return nil
+	}
+	broadcast(targets, batch)
+	return batch.Fishes[0]
 }
 
 func (m *Manager) signTicket(roomID, playerID uint64, seatIdx uint32, deadline int64) ([]byte, []byte) {
@@ -330,6 +397,7 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	}
 	seat.sender = sender
 	seat.online = true
+	seaZone := uint32(r.seaCfg.Zone)
 	snapshot := r.buildSnapshotLocked(nowMs)
 	update := &fishingpb.FishingSeatUpdate{
 		RoomId:       r.id,
@@ -341,6 +409,7 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	others := r.otherSendersLocked(seatIdx)
 	r.mu.Unlock()
 
+	m.store.SetPresence(playerID, true, seaZone, roomID)
 	broadcast(others, update)
 
 	return r, seatIdx, &fishingpb.FishingTokenVerifyResponse{
@@ -351,21 +420,42 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	}
 }
 
-func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat bool) int64 {
+func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat bool) *fishingpb.FishingLeaveTableResponse {
 	if r == nil || seatIdx >= MaxSeatsPerRoom {
-		return 0
+		return &fishingpb.FishingLeaveTableResponse{Success: true}
 	}
 	nowMs := m.nowMs()
 	r.mu.Lock()
 	seat := &r.seats[seatIdx]
 	if seat.sender != sender && !releaseSeat {
 		r.mu.Unlock()
-		return seat.coins
+		return &fishingpb.FishingLeaveTableResponse{Success: true, FinalCoins: seat.coins}
 	}
 	pid := seat.playerID
 	finalCoins := seat.coins
 	delta := seat.coins - seat.initialCoins
 	seat.initialCoins = seat.coins
+
+	resp := &fishingpb.FishingLeaveTableResponse{
+		Success:      true,
+		FinalCoins:   finalCoins,
+		ShotsFired:   seat.shotsFired,
+		CoinsSpent:   seat.coinsSpent,
+		CoinsWon:     seat.coinsWon,
+		ShardsGained: seat.shardsGained,
+		ShellsGained: seat.shellsGained,
+		TotalCaught:  seat.totalCaught,
+	}
+	for spIdx, bucket := range seat.catches {
+		resp.Catches = append(resp.Catches, &fishingpb.CaughtSpeciesCount{
+			SpeciesIndex: spIdx,
+			ActorId:      bucket.actorID,
+			Count:        bucket.count,
+			TotalCoins:   bucket.totalCoins,
+		})
+	}
+	sort.Slice(resp.Catches, func(i, j int) bool { return resp.Catches[i].TotalCoins > resp.Catches[j].TotalCoins })
+
 	seat.sender = nil
 	seat.online = false
 	if releaseSeat {
@@ -383,6 +473,8 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 	r.mu.Unlock()
 
 	if pid != 0 {
+		m.store.SetPresence(pid, false, 0, 0)
+		m.store.SyncCoins(pid, finalCoins)
 		seq := m.settleSeq.Add(1)
 		reason := "disconnect_checkpoint"
 		if releaseSeat {
@@ -398,7 +490,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		})
 	}
 	broadcast(others, update)
-	return finalCoins
+	return resp
 }
 
 func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFireRequest) (*fishingpb.FishingErrorNotify, bool) {
@@ -409,18 +501,27 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 		r.mu.Unlock()
 		return &fishingpb.FishingErrorNotify{Code: 403, Message: "seat not occupied"}, false
 	}
-	if !m.Deterministic && seat.lastFireMs > 0 && nowMs-seat.lastFireMs < MinFireIntervalMs {
+	feverActive := seat.feverUntilMs > nowMs
+	minInterval := uint64(MinFireIntervalMs)
+	if feverActive {
+		minInterval = MinFeverFireIntervalMs
+	}
+	if !m.Deterministic && seat.lastFireMs > 0 && nowMs-seat.lastFireMs < minInterval {
 		r.mu.Unlock()
 		return &fishingpb.FishingErrorNotify{Code: 429, Message: "开炮频率过快"}, false
 	}
 	bet := int64(seat.cannonBet)
 	if seat.coins < bet {
 		r.mu.Unlock()
-		return &fishingpb.FishingErrorNotify{Code: 4001, Message: "金币不足，请降低炮倍或补充灵币"}, false
+		return &fishingpb.FishingErrorNotify{Code: 4001, Message: "灵币不足，请降低炮倍或打开背包使用钱袋"}, false
 	}
 	seat.coins -= bet
+	seat.coinsSpent += bet
+	seat.shotsFired++
 	seat.aimAngleDeg = req.AimAngleDeg
 	seat.lastFireMs = nowMs
+	pid := seat.playerID
+
 	r.nextBulletID++
 	bid := r.nextBulletID
 	r.bullets[bid] = &bulletRecord{
@@ -428,6 +529,8 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 		seatIndex: seatIdx,
 		playerID:  seat.playerID,
 		bet:       seat.cannonBet,
+		powerPct:  seat.cannonPowerPct,
+		fever:     feverActive,
 		expiresAt: time.Now().Add(10 * time.Second),
 	}
 	msg := &fishingpb.FishingFireBroadcast{
@@ -440,11 +543,13 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 		AimAngleDeg:    req.AimAngleDeg,
 		TargetFishId:   req.TargetFishId,
 		RemainingCoins: seat.coins,
+		FeverActive:    feverActive,
 		ServerTimeMs:   nowMs,
 	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
+	m.store.RecordShot(pid)
 	broadcast(targets, msg)
 	return nil, true
 }
@@ -468,32 +573,167 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 
 	captured := false
 	var reward int64
+	var dropShards, dropShells uint32
+	bountyClaimed := false
+	var bossSettle *fishingpb.FishingBossSettleBroadcast
+	var bountyNotify *fishingpb.FishingBountyNotify
+
+	type bossMailNotice struct {
+		playerID uint64
+		coins    int64
+		shards   uint32
+		isKiller bool
+	}
+	var bossMails []bossMailNotice
+
 	if fish.species.IsBoss {
-		dmg := bullet.bet * 8
-		if m.Deterministic {
-			dmg = fish.info.CurHp
+		dmg := bullet.bet * (8 + bullet.powerPct/5)
+		if bullet.fever {
+			dmg = dmg * 13 / 10
+		}
+		if fish.bossDamages == nil {
+			fish.bossDamages = make(map[uint64]uint32)
 		}
 		if dmg >= fish.info.CurHp {
+			fish.bossDamages[seat.playerID] += fish.info.CurHp
 			fish.info.CurHp = 0
 			captured = true
 		} else {
+			fish.bossDamages[seat.playerID] += dmg
 			fish.info.CurHp -= dmg
 		}
+		if captured {
+			// Co-op Boss Raid split: 60% by damage share across all participating seats + 40% killer jackpot!
+			totalPool := int64(bullet.bet) * int64(fish.species.Multiplier)
+			killerBonus := totalPool * 40 / 100
+			coopPool := totalPool - killerBonus
+
+			var totalDmg uint32
+			for _, d := range fish.bossDamages {
+				totalDmg += d
+			}
+			if totalDmg == 0 {
+				totalDmg = 1
+			}
+
+			bossSettle = &fishingpb.FishingBossSettleBroadcast{
+				RoomId:         r.id,
+				FishId:         req.FishId,
+				BossActorId:    fish.species.ActorID,
+				TotalPoolCoins: totalPool,
+				ServerTimeMs:   nowMs,
+			}
+
+			for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+				sr := &r.seats[i]
+				if !sr.occupied {
+					continue
+				}
+				d := fish.bossDamages[sr.playerID]
+				if d == 0 {
+					continue
+				}
+				share := coopPool * int64(d) / int64(totalDmg)
+				isKiller := sr.playerID == seat.playerID
+				if isKiller {
+					share += killerBonus
+					reward = share
+				}
+				shards := uint32(6 + (10 * d / totalDmg))
+				sr.coins += share
+				sr.coinsWon += share
+				sr.shardsGained += shards
+				if isKiller {
+					dropShards = shards
+				}
+				bossSettle.Entries = append(bossSettle.Entries, &fishingpb.BossContributionEntry{
+					SeatIndex:   i,
+					PlayerId:    sr.playerID,
+					DisplayName: sr.displayName,
+					Damage:      d,
+					CoopCoins:   share,
+					DropShards:  shards,
+					IsKiller:    isKiller,
+				})
+				bossMails = append(bossMails, bossMailNotice{
+					playerID: sr.playerID, coins: share / 10, shards: 3, isKiller: isKiller,
+				})
+			}
+			delete(r.fishes, req.FishId)
+		}
 	} else {
-		prob := fish.species.BaseRate
-		if prob > 0.85 {
-			prob = 0.85
+		prob := fish.species.BaseRate * (1.0 + float64(bullet.powerPct)/100.0)
+		if bullet.fever {
+			prob *= 1.15
+		}
+		if prob > 0.88 {
+			prob = 0.88
 		}
 		if m.Deterministic || r.rng.Float64() < prob {
 			captured = true
+			reward = int64(bullet.bet) * int64(fish.species.Multiplier)
+			if bullet.fever {
+				reward = reward * 125 / 100
+			}
+			seat.coins += reward
+			seat.coinsWon += reward
+			if fish.species.Multiplier >= 20 {
+				dropShards = 1 + fish.species.Multiplier/25
+				seat.shardsGained += dropShards
+			}
+			if fish.species.Multiplier >= 10 {
+				dropShells = 1
+				seat.shellsGained += dropShells
+			}
+			delete(r.fishes, req.FishId)
 		}
 	}
 
 	if captured {
-		reward = int64(bullet.bet) * int64(fish.species.Multiplier)
-		seat.coins += reward
-		delete(r.fishes, req.FishId)
+		seat.totalCaught++
+		seat.comboCount++
+		gainEnergy := uint32(12)
+		if fish.species.IsBoss || fish.species.Multiplier >= 20 {
+			gainEnergy = 40
+		}
+		seat.spiritEnergy += gainEnergy
+		if seat.spiritEnergy >= 100 {
+			seat.spiritEnergy = 0
+			seat.feverUntilMs = nowMs + FeverDurationMs
+		}
+
+		// Check Table Bounty Target claim!
+		if r.activeBounty != nil && r.activeBounty.WinnerPlayerId == 0 && r.activeBounty.TargetSpeciesIdx == fish.species.Index {
+			r.activeBounty.WinnerPlayerId = seat.playerID
+			r.activeBounty.WinnerName = seat.displayName
+			dropShards += r.activeBounty.RewardShards
+			dropShells += r.activeBounty.RewardShells
+			seat.shardsGained += r.activeBounty.RewardShards
+			seat.shellsGained += r.activeBounty.RewardShells
+			bountyClaimed = true
+			bountyNotify = &fishingpb.FishingBountyNotify{
+				RoomId:       r.id,
+				Bounty:       r.activeBounty,
+				ServerTimeMs: nowMs,
+			}
+		}
+
+		if seat.catches == nil {
+			seat.catches = make(map[uint32]*catchBucket)
+		}
+		b, ok := seat.catches[fish.species.Index]
+		if !ok {
+			b = &catchBucket{actorID: fish.species.ActorID}
+			seat.catches[fish.species.Index] = b
+		}
+		b.count++
+		b.totalCoins += reward
 	}
+
+	pid := seat.playerID
+	spIdx := fish.species.Index
+	actorID := fish.species.ActorID
+	isBoss := fish.species.IsBoss
 
 	msg := &fishingpb.FishingCaptureBroadcast{
 		RoomId:       r.id,
@@ -506,13 +746,38 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		PlayerCoins:  seat.coins,
 		FishCurHp:    fish.info.CurHp,
 		FishMaxHp:    fish.info.MaxHp,
-		IsBoss:       fish.species.IsBoss,
+		IsBoss:       isBoss,
+		SpiritEnergy: seat.spiritEnergy,
+		FeverUntilMs: seat.feverUntilMs,
+		ComboCount:   seat.comboCount,
+		DropShards:   dropShards,
+		DropShells:   dropShells,
+		BountyClaimed: bountyClaimed,
 		ServerTimeMs: nowMs,
 	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
+	if captured {
+		m.store.RecordCapture(pid, spIdx, actorID, reward, isBoss, dropShards, dropShells)
+	}
+	for _, bm := range bossMails {
+		title := "同桌共斗 Boss 分红奖励"
+		if bm.isKiller {
+			title = "诛龙致命一击·Boss 战利品"
+		}
+		m.store.SendMail(bm.playerID, title,
+			fmt.Sprintf("恭喜道友在 %s 同桌击破海域 Boss（%s），额外发放共斗分红！", r.seaCfg.Name, actorID),
+			bm.coins, bm.shards, 5, "chest", 1)
+	}
+
 	broadcast(targets, msg)
+	if bossSettle != nil {
+		broadcast(targets, bossSettle)
+	}
+	if bountyNotify != nil {
+		broadcast(targets, bountyNotify)
+	}
 }
 
 func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.FishingSwitchCannonRequest) {
@@ -523,6 +788,7 @@ func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.Fis
 		r.mu.Unlock()
 		return
 	}
+	pid := seat.playerID
 	if req.CannonId >= 1 && req.CannonId <= 6 {
 		seat.cannonID = req.CannonId
 	}
@@ -536,6 +802,14 @@ func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.Fis
 		}
 		seat.cannonBet = bet
 	}
+	cID := seat.cannonID
+	r.mu.Unlock()
+
+	lvl, power := m.store.GetCannonLevelAndPower(pid, cID)
+	r.mu.Lock()
+	seat = &r.seats[seatIdx]
+	seat.cannonLevel = lvl
+	seat.cannonPowerPct = power
 	update := &fishingpb.FishingSeatUpdate{
 		RoomId:       r.id,
 		SeatIndex:    seatIdx,
@@ -547,6 +821,33 @@ func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.Fis
 	r.mu.Unlock()
 
 	broadcast(targets, update)
+}
+
+func (m *Manager) HandleEmote(r *Room, seatIdx uint32, req *fishingpb.FishingEmoteRequest) {
+	nowMs := m.nowMs()
+	text, ok := QuickEmoteTexts[req.EmoteId]
+	if !ok {
+		text = QuickEmoteTexts["nice"]
+	}
+	r.mu.Lock()
+	seat := &r.seats[seatIdx]
+	if !seat.occupied {
+		r.mu.Unlock()
+		return
+	}
+	out := &fishingpb.FishingEmoteBroadcast{
+		RoomId:       r.id,
+		SeatIndex:    seatIdx,
+		PlayerId:     seat.playerID,
+		DisplayName:  seat.displayName,
+		EmoteId:      req.EmoteId,
+		Text:         text,
+		ServerTimeMs: nowMs,
+	}
+	targets := r.allSendersLocked()
+	r.mu.Unlock()
+
+	broadcast(targets, out)
 }
 
 func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.FishingCastSkillRequest) *fishingpb.FishingErrorNotify {
@@ -561,9 +862,11 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	}
 	if seat.coins < cost {
 		r.mu.Unlock()
-		return &fishingpb.FishingErrorNotify{Code: 4002, Message: "金币不足，无法释放仙法技能"}
+		return &fishingpb.FishingErrorNotify{Code: 4002, Message: "灵币不足，无法释放仙法技能"}
 	}
 	seat.coins -= cost
+	seat.coinsSpent += cost
+	pid := seat.playerID
 
 	var captures []*fishingpb.FishingCaptureBroadcast
 	var extraSpawn *fishingpb.FishSpawnBatch
@@ -576,7 +879,7 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	case fishingpb.FishingSkillType_SKILL_TRACK:
 		seat.lockedFishID = req.TargetFishId
 	case fishingpb.FishingSkillType_SKILL_GATHER:
-		extraSpawn = r.spawnWaveLocked(nowMs, 6, false)
+		extraSpawn = r.spawnFormationLocked(nowMs, "聚鱼灵阵")
 	case fishingpb.FishingSkillType_SKILL_THUNDER, fishingpb.FishingSkillType_SKILL_SURGE:
 		maxHits := 4
 		if req.Skill == fishingpb.FishingSkillType_SKILL_SURGE {
@@ -589,9 +892,14 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			}
 			if f.species.IsBoss {
 				dmg := seat.cannonBet * 20
+				if f.bossDamages == nil {
+					f.bossDamages = make(map[uint64]uint32)
+				}
 				if dmg >= f.info.CurHp {
+					f.bossDamages[seat.playerID] += f.info.CurHp
 					f.info.CurHp = 0
 				} else {
+					f.bossDamages[seat.playerID] += dmg
 					f.info.CurHp -= dmg
 				}
 				captured := f.info.CurHp == 0
@@ -599,6 +907,7 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 				if captured {
 					reward = int64(seat.cannonBet) * int64(f.species.Multiplier)
 					seat.coins += reward
+					seat.coinsWon += reward
 					delete(r.fishes, fid)
 				}
 				captures = append(captures, &fishingpb.FishingCaptureBroadcast{
@@ -612,6 +921,8 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			if m.Deterministic || r.rng.Float64() < 0.55 {
 				reward := int64(seat.cannonBet) * int64(f.species.Multiplier)
 				seat.coins += reward
+				seat.coinsWon += reward
+				seat.totalCaught++
 				delete(r.fishes, fid)
 				captures = append(captures, &fishingpb.FishingCaptureBroadcast{
 					RoomId: r.id, SeatIndex: seatIdx, PlayerId: seat.playerID,
@@ -640,6 +951,7 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
+	m.store.RecordSkillCast(pid)
 	broadcast(targets, out)
 	if extraSpawn != nil {
 		broadcast(targets, extraSpawn)
@@ -683,44 +995,73 @@ func (m *Manager) tickAllRooms() {
 				delete(r.bullets, id)
 			}
 		}
+
 		var batch *fishingpb.FishSpawnBatch
+		var bountyNotify *fishingpb.FishingBountyNotify
+
+		if r.activeBounty == nil || nowMs >= r.activeBounty.ExpiresAtMs || r.activeBounty.WinnerPlayerId != 0 {
+			if r.waveCount%6 == 0 {
+				b := r.startNewBountyLocked(nowMs)
+				bountyNotify = &fishingpb.FishingBountyNotify{RoomId: r.id, Bounty: b, ServerTimeMs: nowMs}
+			}
+		}
+
 		if len(r.fishes) < MaxActiveFishes && nowMs >= r.frozenUntilMs {
 			r.waveCount++
-			need := MaxActiveFishes - len(r.fishes)
-			if need > 4 {
-				need = 4
+			switch {
+			case r.waveCount%10 == 0 && !r.hasBossLocked():
+				batch = r.spawnWaveLocked(nowMs, 2, true)
+			case r.waveCount%5 == 0:
+				formations := []string{"八卦灵阵", "双龙戏珠", "锦鲤长河", "灵龟护阵"}
+				name := formations[int(r.waveCount/5)%len(formations)]
+				batch = r.spawnFormationLocked(nowMs, name)
+			default:
+				need := MaxActiveFishes - len(r.fishes)
+				if need > 4 {
+					need = 4
+				}
+				batch = r.spawnWaveLocked(nowMs, need, false)
 			}
-			spawnBoss := (r.waveCount%8 == 0) && !r.hasBossLocked()
-			batch = r.spawnWaveLocked(nowMs, need, spawnBoss)
 		}
 		targets := r.allSendersLocked()
 		r.mu.Unlock()
 
-		if batch != nil && len(targets) > 0 {
-			broadcast(targets, batch)
+		if len(targets) > 0 {
+			if batch != nil {
+				broadcast(targets, batch)
+			}
+			if bountyNotify != nil {
+				broadcast(targets, bountyNotify)
+			}
 		}
 	}
 }
 
-func (r *Room) reserveSeatLocked(idx uint32, playerID uint64, name string, portrait uint32, coins int64) {
+func (r *Room) reserveSeatLocked(idx uint32, playerID uint64, name string, portrait, cannonID, cannonLevel, powerPct uint32, coins int64) {
 	if name == "" {
 		name = fmt.Sprintf("渔仙%d", playerID%10000)
+	}
+	if cannonID < 1 || cannonID > 6 {
+		cannonID = 1
 	}
 	defaultAngle := float32(90)
 	if idx >= 2 {
 		defaultAngle = 270
 	}
 	r.seats[idx] = seatRecord{
-		occupied:      true,
-		playerID:      playerID,
-		displayName:   name,
-		portraitIndex: portrait,
-		cannonID:      1,
-		cannonBet:     r.seaCfg.DefaultBet,
-		initialCoins:  coins,
-		coins:         coins,
-		aimAngleDeg:   defaultAngle,
-		online:        false,
+		occupied:       true,
+		playerID:       playerID,
+		displayName:    name,
+		portraitIndex:  portrait,
+		cannonID:       cannonID,
+		cannonLevel:    cannonLevel,
+		cannonPowerPct: powerPct,
+		cannonBet:      r.seaCfg.DefaultBet,
+		initialCoins:   coins,
+		coins:          coins,
+		aimAngleDeg:    defaultAngle,
+		online:         false,
+		catches:        make(map[uint32]*catchBucket),
 	}
 }
 
@@ -731,6 +1072,75 @@ func (r *Room) hasBossLocked() bool {
 		}
 	}
 	return false
+}
+
+func (r *Room) startNewBountyLocked(nowMs uint64) *fishingpb.TableBountyInfo {
+	r.nextBountyID++
+	span := int(r.seaCfg.MaxSpecies - r.seaCfg.MinSpecies + 1)
+	if span < 1 {
+		span = 1
+	}
+	spIdx := r.seaCfg.MinSpecies + uint32(r.rng.Intn(span))
+	sp := SpeciesByIndex(spIdx)
+	r.activeBounty = &fishingpb.TableBountyInfo{
+		BountyId:         r.nextBountyID,
+		TargetSpeciesIdx: sp.Index,
+		TargetActorId:    sp.ActorID,
+		TargetName:       sp.ActorID,
+		RewardShells:     6,
+		RewardShards:     5,
+		ExpiresAtMs:      nowMs + BountyDurationMs,
+	}
+	return r.activeBounty
+}
+
+func (r *Room) spawnFormationLocked(nowMs uint64, formationName string) *fishingpb.FishSpawnBatch {
+	batch := &fishingpb.FishSpawnBatch{
+		RoomId:        r.id,
+		ServerTimeMs:  nowMs,
+		FormationName: formationName,
+	}
+	// Spawn a choreographed 8-fish Daoist wave moving in a synchronized sinusoidal/arc pattern
+	const count = 8
+	for i := 0; i < count; i++ {
+		var sp FishSpecies
+		if i == 0 || i == count-1 {
+			sp = SpeciesByIndex(r.seaCfg.MaxSpecies)
+		} else {
+			sp = SpeciesByIndex(r.seaCfg.MinSpecies + uint32(i%5))
+		}
+		r.nextFishID++
+		fid := r.nextFishID
+		phase := float64(i) / float64(count) * math.Pi * 2.0
+		yOff := float32(math.Sin(phase) * 220.0)
+		startDelay := uint64(i * 320)
+		info := &fishingpb.FishEntityInfo{
+			FishId:       fid,
+			SpeciesIndex: sp.Index,
+			ActorId:      sp.ActorID,
+			PathId:       100 + uint32(i),
+			SpawnTimeMs:  nowMs + startDelay,
+			DurationMs:   15000,
+			Multiplier:   sp.Multiplier,
+			IsBoss:       false,
+			MaxHp:        1,
+			CurHp:        1,
+			StartX:       -1080,
+			StartY:       yOff,
+			CtrlX:        0,
+			CtrlY:        -yOff * 0.8,
+			EndX:         1080,
+			EndY:         yOff,
+			IsBounty:     r.activeBounty != nil && r.activeBounty.TargetSpeciesIdx == sp.Index,
+		}
+		r.fishes[fid] = &fishRecord{
+			info:      info,
+			species:   sp,
+			expiresAt: time.Now().Add(24 * time.Second),
+		}
+		batch.Fishes = append(batch.Fishes, info)
+	}
+	return batch
 }
 
 func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishingpb.FishSpawnBatch {
@@ -768,7 +1178,7 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 		cx := float32(-240 + r.rng.Intn(480))
 		durMs := uint32(13000 + r.rng.Intn(9000))
 		if sp.IsBoss {
-			durMs = 26000
+			durMs = 28000
 		}
 
 		info := &fishingpb.FishEntityInfo{
@@ -788,11 +1198,13 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			CtrlY:        cy,
 			EndX:         ex,
 			EndY:         ey,
+			IsBounty:     r.activeBounty != nil && r.activeBounty.TargetSpeciesIdx == sp.Index,
 		}
 		r.fishes[fid] = &fishRecord{
-			info:      info,
-			species:   sp,
-			expiresAt: time.Now().Add(time.Duration(durMs+8000) * time.Millisecond),
+			info:        info,
+			species:     sp,
+			expiresAt:   time.Now().Add(time.Duration(durMs+8000) * time.Millisecond),
+			bossDamages: make(map[uint64]uint32),
 		}
 		batch.Fishes = append(batch.Fishes, info)
 	}
@@ -807,6 +1219,7 @@ func (r *Room) buildSnapshotLocked(nowMs uint64) *fishingpb.FishingTableSnapshot
 		FrozenUntilMs: r.frozenUntilMs,
 		MinBet:        r.seaCfg.MinBet,
 		MaxBet:        r.seaCfg.MaxBet,
+		ActiveBounty:  r.activeBounty,
 	}
 	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 		if r.seats[i].occupied {
@@ -832,6 +1245,10 @@ func (s *seatRecord) toProto(idx uint32) *fishingpb.FishingSeatInfo {
 		Online:        s.online,
 		GuardUntilMs:  s.guardUntilMs,
 		LockedFishId:  s.lockedFishID,
+		SpiritEnergy:  s.spiritEnergy,
+		FeverUntilMs:  s.feverUntilMs,
+		ComboCount:    s.comboCount,
+		CannonLevel:   s.cannonLevel,
 	}
 }
 
