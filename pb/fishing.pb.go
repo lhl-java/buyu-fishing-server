@@ -54,6 +54,17 @@ const (
 	FishingMsgId_MSG_FISHING_BOUNTY_NOTIFY   FishingMsgId = 50033
 	FishingMsgId_MSG_FISHING_BOSS_SETTLE     FishingMsgId = 50034
 	FishingMsgId_MSG_FISHING_BOSS_ATTACK     FishingMsgId = 50035
+	// Festive multiplayer-v3 gameplay modes (Faction Bond, Guanhai Xianjian, Spring Fortune Wheel + Red Packet, 60s Race)
+	FishingMsgId_MSG_FISHING_BOND_UPDATE           FishingMsgId = 50036
+	FishingMsgId_MSG_FISHING_SWORD_READY           FishingMsgId = 50037
+	FishingMsgId_MSG_FISHING_FIRE_SWORD_REQ        FishingMsgId = 50038
+	FishingMsgId_MSG_FISHING_FIRE_SWORD_BROADCAST  FishingMsgId = 50039
+	FishingMsgId_MSG_FISHING_SWORD_BURST_REQ       FishingMsgId = 50040
+	FishingMsgId_MSG_FISHING_SWORD_BURST_BROADCAST FishingMsgId = 50041
+	FishingMsgId_MSG_FISHING_WHEEL_TRIGGER         FishingMsgId = 50042
+	FishingMsgId_MSG_FISHING_RED_PACKET_CLAIM_REQ  FishingMsgId = 50043
+	FishingMsgId_MSG_FISHING_RED_PACKET_CLAIM_RESP FishingMsgId = 50044
+	FishingMsgId_MSG_FISHING_RACE_UPDATE           FishingMsgId = 50045
 )
 
 // Enum value maps for FishingMsgId.
@@ -84,33 +95,53 @@ var (
 		50033: "MSG_FISHING_BOUNTY_NOTIFY",
 		50034: "MSG_FISHING_BOSS_SETTLE",
 		50035: "MSG_FISHING_BOSS_ATTACK",
+		50036: "MSG_FISHING_BOND_UPDATE",
+		50037: "MSG_FISHING_SWORD_READY",
+		50038: "MSG_FISHING_FIRE_SWORD_REQ",
+		50039: "MSG_FISHING_FIRE_SWORD_BROADCAST",
+		50040: "MSG_FISHING_SWORD_BURST_REQ",
+		50041: "MSG_FISHING_SWORD_BURST_BROADCAST",
+		50042: "MSG_FISHING_WHEEL_TRIGGER",
+		50043: "MSG_FISHING_RED_PACKET_CLAIM_REQ",
+		50044: "MSG_FISHING_RED_PACKET_CLAIM_RESP",
+		50045: "MSG_FISHING_RACE_UPDATE",
 	}
 	FishingMsgId_value = map[string]int32{
-		"FISHING_MSG_UNSPECIFIED":       0,
-		"MSG_FISHING_JOIN_SEA_REQ":      50001,
-		"MSG_FISHING_JOIN_SEA_RESP":     50002,
-		"MSG_FISHING_LEAVE_TABLE_REQ":   50003,
-		"MSG_FISHING_LEAVE_TABLE_RESP":  50004,
-		"MSG_FISHING_TOKEN_VERIFY_REQ":  50010,
-		"MSG_FISHING_TOKEN_VERIFY_RESP": 50011,
-		"MSG_FISHING_HEARTBEAT_REQ":     50012,
-		"MSG_FISHING_HEARTBEAT_RESP":    50013,
-		"MSG_FISHING_TABLE_SNAPSHOT":    50020,
-		"MSG_FISHING_SEAT_UPDATE":       50021,
-		"MSG_FISHING_FISH_SPAWN_BATCH":  50022,
-		"MSG_FISHING_FIRE_REQ":          50023,
-		"MSG_FISHING_FIRE_BROADCAST":    50024,
-		"MSG_FISHING_HIT_REQ":           50025,
-		"MSG_FISHING_CAPTURE_BROADCAST": 50026,
-		"MSG_FISHING_SWITCH_CANNON_REQ": 50027,
-		"MSG_FISHING_CAST_SKILL_REQ":    50028,
-		"MSG_FISHING_SKILL_BROADCAST":   50029,
-		"MSG_FISHING_ERROR_NOTIFY":      50030,
-		"MSG_FISHING_EMOTE_REQ":         50031,
-		"MSG_FISHING_EMOTE_BROADCAST":   50032,
-		"MSG_FISHING_BOUNTY_NOTIFY":     50033,
-		"MSG_FISHING_BOSS_SETTLE":       50034,
-		"MSG_FISHING_BOSS_ATTACK":       50035,
+		"FISHING_MSG_UNSPECIFIED":           0,
+		"MSG_FISHING_JOIN_SEA_REQ":          50001,
+		"MSG_FISHING_JOIN_SEA_RESP":         50002,
+		"MSG_FISHING_LEAVE_TABLE_REQ":       50003,
+		"MSG_FISHING_LEAVE_TABLE_RESP":      50004,
+		"MSG_FISHING_TOKEN_VERIFY_REQ":      50010,
+		"MSG_FISHING_TOKEN_VERIFY_RESP":     50011,
+		"MSG_FISHING_HEARTBEAT_REQ":         50012,
+		"MSG_FISHING_HEARTBEAT_RESP":        50013,
+		"MSG_FISHING_TABLE_SNAPSHOT":        50020,
+		"MSG_FISHING_SEAT_UPDATE":           50021,
+		"MSG_FISHING_FISH_SPAWN_BATCH":      50022,
+		"MSG_FISHING_FIRE_REQ":              50023,
+		"MSG_FISHING_FIRE_BROADCAST":        50024,
+		"MSG_FISHING_HIT_REQ":               50025,
+		"MSG_FISHING_CAPTURE_BROADCAST":     50026,
+		"MSG_FISHING_SWITCH_CANNON_REQ":     50027,
+		"MSG_FISHING_CAST_SKILL_REQ":        50028,
+		"MSG_FISHING_SKILL_BROADCAST":       50029,
+		"MSG_FISHING_ERROR_NOTIFY":          50030,
+		"MSG_FISHING_EMOTE_REQ":             50031,
+		"MSG_FISHING_EMOTE_BROADCAST":       50032,
+		"MSG_FISHING_BOUNTY_NOTIFY":         50033,
+		"MSG_FISHING_BOSS_SETTLE":           50034,
+		"MSG_FISHING_BOSS_ATTACK":           50035,
+		"MSG_FISHING_BOND_UPDATE":           50036,
+		"MSG_FISHING_SWORD_READY":           50037,
+		"MSG_FISHING_FIRE_SWORD_REQ":        50038,
+		"MSG_FISHING_FIRE_SWORD_BROADCAST":  50039,
+		"MSG_FISHING_SWORD_BURST_REQ":       50040,
+		"MSG_FISHING_SWORD_BURST_BROADCAST": 50041,
+		"MSG_FISHING_WHEEL_TRIGGER":         50042,
+		"MSG_FISHING_RED_PACKET_CLAIM_REQ":  50043,
+		"MSG_FISHING_RED_PACKET_CLAIM_RESP": 50044,
+		"MSG_FISHING_RACE_UPDATE":           50045,
 	}
 )
 
@@ -148,6 +179,7 @@ const (
 	FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING FishSpecialTag = 1 // Sweeps nearby fishes with lightning chain on capture
 	FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB  FishSpecialTag = 2 // Radial shockwave sweeping fishes & damaging Boss
 	FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY    FishSpecialTag = 3 // 2x coin payout + guaranteed shards & shells
+	FishSpecialTag_FISH_SPECIAL_SWORD_CRATE     FishSpecialTag = 4 // Grants 1 free Guanhai Xianjian super-weapon upon capture
 )
 
 // Enum value maps for FishSpecialTag.
@@ -157,12 +189,14 @@ var (
 		1: "FISH_SPECIAL_CHAIN_LIGHTNING",
 		2: "FISH_SPECIAL_SHOCKWAVE_BOMB",
 		3: "FISH_SPECIAL_GOLDEN_LUCKY",
+		4: "FISH_SPECIAL_SWORD_CRATE",
 	}
 	FishSpecialTag_value = map[string]int32{
 		"FISH_SPECIAL_NONE":            0,
 		"FISH_SPECIAL_CHAIN_LIGHTNING": 1,
 		"FISH_SPECIAL_SHOCKWAVE_BOMB":  2,
 		"FISH_SPECIAL_GOLDEN_LUCKY":    3,
+		"FISH_SPECIAL_SWORD_CRATE":     4,
 	}
 )
 
@@ -191,6 +225,58 @@ func (x FishSpecialTag) Number() protoreflect.EnumNumber {
 // Deprecated: Use FishSpecialTag.Descriptor instead.
 func (FishSpecialTag) EnumDescriptor() ([]byte, []int) {
 	return file_fishing_proto_rawDescGZIP(), []int{1}
+}
+
+type FactionBondType int32
+
+const (
+	FactionBondType_FACTION_BOND_NONE           FactionBondType = 0
+	FactionBondType_FACTION_BOND_THREE_KINGDOMS FactionBondType = 1 // 三国齐心 (关羽/诸葛亮/赵云)
+	FactionBondType_FACTION_BOND_LIANGSHAN      FactionBondType = 2 // 梁山聚义 (鲁智深/林冲/武松)
+	FactionBondType_FACTION_BOND_JOURNEY_WEST   FactionBondType = 3 // 齐天闹海 (孙悟空/猪八戒/哪吒)
+)
+
+// Enum value maps for FactionBondType.
+var (
+	FactionBondType_name = map[int32]string{
+		0: "FACTION_BOND_NONE",
+		1: "FACTION_BOND_THREE_KINGDOMS",
+		2: "FACTION_BOND_LIANGSHAN",
+		3: "FACTION_BOND_JOURNEY_WEST",
+	}
+	FactionBondType_value = map[string]int32{
+		"FACTION_BOND_NONE":           0,
+		"FACTION_BOND_THREE_KINGDOMS": 1,
+		"FACTION_BOND_LIANGSHAN":      2,
+		"FACTION_BOND_JOURNEY_WEST":   3,
+	}
+)
+
+func (x FactionBondType) Enum() *FactionBondType {
+	p := new(FactionBondType)
+	*p = x
+	return p
+}
+
+func (x FactionBondType) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FactionBondType) Descriptor() protoreflect.EnumDescriptor {
+	return file_fishing_proto_enumTypes[2].Descriptor()
+}
+
+func (FactionBondType) Type() protoreflect.EnumType {
+	return &file_fishing_proto_enumTypes[2]
+}
+
+func (x FactionBondType) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FactionBondType.Descriptor instead.
+func (FactionBondType) EnumDescriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{2}
 }
 
 type FishingSeaZone int32
@@ -232,11 +318,11 @@ func (x FishingSeaZone) String() string {
 }
 
 func (FishingSeaZone) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_proto_enumTypes[2].Descriptor()
+	return file_fishing_proto_enumTypes[3].Descriptor()
 }
 
 func (FishingSeaZone) Type() protoreflect.EnumType {
-	return &file_fishing_proto_enumTypes[2]
+	return &file_fishing_proto_enumTypes[3]
 }
 
 func (x FishingSeaZone) Number() protoreflect.EnumNumber {
@@ -245,7 +331,7 @@ func (x FishingSeaZone) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingSeaZone.Descriptor instead.
 func (FishingSeaZone) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_proto_rawDescGZIP(), []int{2}
+	return file_fishing_proto_rawDescGZIP(), []int{3}
 }
 
 type FishingSkillType int32
@@ -293,11 +379,11 @@ func (x FishingSkillType) String() string {
 }
 
 func (FishingSkillType) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_proto_enumTypes[3].Descriptor()
+	return file_fishing_proto_enumTypes[4].Descriptor()
 }
 
 func (FishingSkillType) Type() protoreflect.EnumType {
-	return &file_fishing_proto_enumTypes[3]
+	return &file_fishing_proto_enumTypes[4]
 }
 
 func (x FishingSkillType) Number() protoreflect.EnumNumber {
@@ -306,7 +392,7 @@ func (x FishingSkillType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingSkillType.Descriptor instead.
 func (FishingSkillType) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_proto_rawDescGZIP(), []int{3}
+	return file_fishing_proto_rawDescGZIP(), []int{4}
 }
 
 type JoinSeaRequest struct {
@@ -790,6 +876,7 @@ type FishingSeatInfo struct {
 	FeverUntilMs  uint64                 `protobuf:"varint,13,opt,name=fever_until_ms,json=feverUntilMs,proto3" json:"fever_until_ms,omitempty"` // Active Spirit Fever end timestamp
 	ComboCount    uint32                 `protobuf:"varint,14,opt,name=combo_count,json=comboCount,proto3" json:"combo_count,omitempty"`
 	CannonLevel   uint32                 `protobuf:"varint,15,opt,name=cannon_level,json=cannonLevel,proto3" json:"cannon_level,omitempty"`
+	SwordReady    bool                   `protobuf:"varint,16,opt,name=sword_ready,json=swordReady,proto3" json:"sword_ready,omitempty"` // True when seat holds a free Guanhai Xianjian super weapon
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -927,6 +1014,13 @@ func (x *FishingSeatInfo) GetCannonLevel() uint32 {
 		return x.CannonLevel
 	}
 	return 0
+}
+
+func (x *FishingSeatInfo) GetSwordReady() bool {
+	if x != nil {
+		return x.SwordReady
+	}
+	return false
 }
 
 type FishEntityInfo struct {
@@ -1228,6 +1322,8 @@ type FishingTableSnapshot struct {
 	Seats         []*FishingSeatInfo     `protobuf:"bytes,7,rep,name=seats,proto3" json:"seats,omitempty"`
 	Fishes        []*FishEntityInfo      `protobuf:"bytes,8,rep,name=fishes,proto3" json:"fishes,omitempty"`
 	ActiveBounty  *TableBountyInfo       `protobuf:"bytes,9,opt,name=active_bounty,json=activeBounty,proto3" json:"active_bounty,omitempty"`
+	ActiveBond    *FactionBondInfo       `protobuf:"bytes,10,opt,name=active_bond,json=activeBond,proto3" json:"active_bond,omitempty"`
+	ActiveRace    *FishingRaceState      `protobuf:"bytes,11,opt,name=active_race,json=activeRace,proto3" json:"active_race,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1321,6 +1417,20 @@ func (x *FishingTableSnapshot) GetFishes() []*FishEntityInfo {
 func (x *FishingTableSnapshot) GetActiveBounty() *TableBountyInfo {
 	if x != nil {
 		return x.ActiveBounty
+	}
+	return nil
+}
+
+func (x *FishingTableSnapshot) GetActiveBond() *FactionBondInfo {
+	if x != nil {
+		return x.ActiveBond
+	}
+	return nil
+}
+
+func (x *FishingTableSnapshot) GetActiveRace() *FishingRaceState {
+	if x != nil {
+		return x.ActiveRace
 	}
 	return nil
 }
@@ -3013,6 +3123,1030 @@ func (x *FishingErrorNotify) GetMessage() string {
 	return ""
 }
 
+type FactionBondInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BondType      FactionBondType        `protobuf:"varint,1,opt,name=bond_type,json=bondType,proto3,enum=fishing.FactionBondType" json:"bond_type,omitempty"`
+	MemberCount   uint32                 `protobuf:"varint,2,opt,name=member_count,json=memberCount,proto3" json:"member_count,omitempty"` // 2..4 seated teammates of same classical faction
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`                                 // 三国齐心 / 梁山聚义 / 齐天闹海
+	BonusDesc     string                 `protobuf:"bytes,4,opt,name=bonus_desc,json=bonusDesc,proto3" json:"bonus_desc,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FactionBondInfo) Reset() {
+	*x = FactionBondInfo{}
+	mi := &file_fishing_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FactionBondInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FactionBondInfo) ProtoMessage() {}
+
+func (x *FactionBondInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FactionBondInfo.ProtoReflect.Descriptor instead.
+func (*FactionBondInfo) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *FactionBondInfo) GetBondType() FactionBondType {
+	if x != nil {
+		return x.BondType
+	}
+	return FactionBondType_FACTION_BOND_NONE
+}
+
+func (x *FactionBondInfo) GetMemberCount() uint32 {
+	if x != nil {
+		return x.MemberCount
+	}
+	return 0
+}
+
+func (x *FactionBondInfo) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *FactionBondInfo) GetBonusDesc() string {
+	if x != nil {
+		return x.BonusDesc
+	}
+	return ""
+}
+
+type FishingFactionBondUpdate struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	RoomId         uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	Bond           *FactionBondInfo       `protobuf:"bytes,2,opt,name=bond,proto3" json:"bond,omitempty"`
+	NewlyActivated bool                   `protobuf:"varint,3,opt,name=newly_activated,json=newlyActivated,proto3" json:"newly_activated,omitempty"`
+	ServerTimeMs   uint64                 `protobuf:"varint,4,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FishingFactionBondUpdate) Reset() {
+	*x = FishingFactionBondUpdate{}
+	mi := &file_fishing_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingFactionBondUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingFactionBondUpdate) ProtoMessage() {}
+
+func (x *FishingFactionBondUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingFactionBondUpdate.ProtoReflect.Descriptor instead.
+func (*FishingFactionBondUpdate) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *FishingFactionBondUpdate) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingFactionBondUpdate) GetBond() *FactionBondInfo {
+	if x != nil {
+		return x.Bond
+	}
+	return nil
+}
+
+func (x *FishingFactionBondUpdate) GetNewlyActivated() bool {
+	if x != nil {
+		return x.NewlyActivated
+	}
+	return false
+}
+
+func (x *FishingFactionBondUpdate) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingSwordReadyNotify struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RoomId        uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	SeatIndex     uint32                 `protobuf:"varint,2,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
+	PlayerId      uint64                 `protobuf:"varint,3,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	DisplayName   string                 `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	ServerTimeMs  uint64                 `protobuf:"varint,5,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingSwordReadyNotify) Reset() {
+	*x = FishingSwordReadyNotify{}
+	mi := &file_fishing_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingSwordReadyNotify) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingSwordReadyNotify) ProtoMessage() {}
+
+func (x *FishingSwordReadyNotify) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingSwordReadyNotify.ProtoReflect.Descriptor instead.
+func (*FishingSwordReadyNotify) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *FishingSwordReadyNotify) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingSwordReadyNotify) GetSeatIndex() uint32 {
+	if x != nil {
+		return x.SeatIndex
+	}
+	return 0
+}
+
+func (x *FishingSwordReadyNotify) GetPlayerId() uint64 {
+	if x != nil {
+		return x.PlayerId
+	}
+	return 0
+}
+
+func (x *FishingSwordReadyNotify) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *FishingSwordReadyNotify) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingFireSwordRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AimAngleDeg   float32                `protobuf:"fixed32,1,opt,name=aim_angle_deg,json=aimAngleDeg,proto3" json:"aim_angle_deg,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingFireSwordRequest) Reset() {
+	*x = FishingFireSwordRequest{}
+	mi := &file_fishing_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingFireSwordRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingFireSwordRequest) ProtoMessage() {}
+
+func (x *FishingFireSwordRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingFireSwordRequest.ProtoReflect.Descriptor instead.
+func (*FishingFireSwordRequest) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *FishingFireSwordRequest) GetAimAngleDeg() float32 {
+	if x != nil {
+		return x.AimAngleDeg
+	}
+	return 0
+}
+
+type FishingFireSwordBroadcast struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RoomId        uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	SeatIndex     uint32                 `protobuf:"varint,2,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
+	PlayerId      uint64                 `protobuf:"varint,3,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	SwordId       uint64                 `protobuf:"varint,4,opt,name=sword_id,json=swordId,proto3" json:"sword_id,omitempty"`
+	AimAngleDeg   float32                `protobuf:"fixed32,5,opt,name=aim_angle_deg,json=aimAngleDeg,proto3" json:"aim_angle_deg,omitempty"`
+	DurationMs    uint32                 `protobuf:"varint,6,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"` // 5000ms ricochet flight
+	ServerTimeMs  uint64                 `protobuf:"varint,7,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingFireSwordBroadcast) Reset() {
+	*x = FishingFireSwordBroadcast{}
+	mi := &file_fishing_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingFireSwordBroadcast) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingFireSwordBroadcast) ProtoMessage() {}
+
+func (x *FishingFireSwordBroadcast) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingFireSwordBroadcast.ProtoReflect.Descriptor instead.
+func (*FishingFireSwordBroadcast) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *FishingFireSwordBroadcast) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetSeatIndex() uint32 {
+	if x != nil {
+		return x.SeatIndex
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetPlayerId() uint64 {
+	if x != nil {
+		return x.PlayerId
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetSwordId() uint64 {
+	if x != nil {
+		return x.SwordId
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetAimAngleDeg() float32 {
+	if x != nil {
+		return x.AimAngleDeg
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetDurationMs() uint32 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *FishingFireSwordBroadcast) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingSwordBurstRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SwordId       uint64                 `protobuf:"varint,1,opt,name=sword_id,json=swordId,proto3" json:"sword_id,omitempty"`
+	BurstX        float32                `protobuf:"fixed32,2,opt,name=burst_x,json=burstX,proto3" json:"burst_x,omitempty"`
+	BurstY        float32                `protobuf:"fixed32,3,opt,name=burst_y,json=burstY,proto3" json:"burst_y,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingSwordBurstRequest) Reset() {
+	*x = FishingSwordBurstRequest{}
+	mi := &file_fishing_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingSwordBurstRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingSwordBurstRequest) ProtoMessage() {}
+
+func (x *FishingSwordBurstRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingSwordBurstRequest.ProtoReflect.Descriptor instead.
+func (*FishingSwordBurstRequest) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *FishingSwordBurstRequest) GetSwordId() uint64 {
+	if x != nil {
+		return x.SwordId
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstRequest) GetBurstX() float32 {
+	if x != nil {
+		return x.BurstX
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstRequest) GetBurstY() float32 {
+	if x != nil {
+		return x.BurstY
+	}
+	return 0
+}
+
+type FishingSwordBurstBroadcast struct {
+	state            protoimpl.MessageState     `protogen:"open.v1"`
+	RoomId           uint64                     `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	SeatIndex        uint32                     `protobuf:"varint,2,opt,name=seat_index,json=seatIndex,proto3" json:"seat_index,omitempty"`
+	PlayerId         uint64                     `protobuf:"varint,3,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
+	SwordId          uint64                     `protobuf:"varint,4,opt,name=sword_id,json=swordId,proto3" json:"sword_id,omitempty"`
+	BurstX           float32                    `protobuf:"fixed32,5,opt,name=burst_x,json=burstX,proto3" json:"burst_x,omitempty"`
+	BurstY           float32                    `protobuf:"fixed32,6,opt,name=burst_y,json=burstY,proto3" json:"burst_y,omitempty"`
+	TotalRewardCoins int64                      `protobuf:"varint,7,opt,name=total_reward_coins,json=totalRewardCoins,proto3" json:"total_reward_coins,omitempty"`
+	PlayerCoins      int64                      `protobuf:"varint,8,opt,name=player_coins,json=playerCoins,proto3" json:"player_coins,omitempty"`
+	Captures         []*FishingCaptureBroadcast `protobuf:"bytes,9,rep,name=captures,proto3" json:"captures,omitempty"`
+	ServerTimeMs     uint64                     `protobuf:"varint,10,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *FishingSwordBurstBroadcast) Reset() {
+	*x = FishingSwordBurstBroadcast{}
+	mi := &file_fishing_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingSwordBurstBroadcast) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingSwordBurstBroadcast) ProtoMessage() {}
+
+func (x *FishingSwordBurstBroadcast) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingSwordBurstBroadcast.ProtoReflect.Descriptor instead.
+func (*FishingSwordBurstBroadcast) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *FishingSwordBurstBroadcast) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetSeatIndex() uint32 {
+	if x != nil {
+		return x.SeatIndex
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetPlayerId() uint64 {
+	if x != nil {
+		return x.PlayerId
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetSwordId() uint64 {
+	if x != nil {
+		return x.SwordId
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetBurstX() float32 {
+	if x != nil {
+		return x.BurstX
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetBurstY() float32 {
+	if x != nil {
+		return x.BurstY
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetTotalRewardCoins() int64 {
+	if x != nil {
+		return x.TotalRewardCoins
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetPlayerCoins() int64 {
+	if x != nil {
+		return x.PlayerCoins
+	}
+	return 0
+}
+
+func (x *FishingSwordBurstBroadcast) GetCaptures() []*FishingCaptureBroadcast {
+	if x != nil {
+		return x.Captures
+	}
+	return nil
+}
+
+func (x *FishingSwordBurstBroadcast) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingFortuneWheelBroadcast struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	RoomId          uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	WheelId         uint64                 `protobuf:"varint,2,opt,name=wheel_id,json=wheelId,proto3" json:"wheel_id,omitempty"`
+	WinnerSeatIndex uint32                 `protobuf:"varint,3,opt,name=winner_seat_index,json=winnerSeatIndex,proto3" json:"winner_seat_index,omitempty"`
+	WinnerPlayerId  uint64                 `protobuf:"varint,4,opt,name=winner_player_id,json=winnerPlayerId,proto3" json:"winner_player_id,omitempty"`
+	WinnerName      string                 `protobuf:"bytes,5,opt,name=winner_name,json=winnerName,proto3" json:"winner_name,omitempty"`
+	WinSliceIndex   uint32                 `protobuf:"varint,6,opt,name=win_slice_index,json=winSliceIndex,proto3" json:"win_slice_index,omitempty"` // 0..7 clockwise from top pointer (0 deg)
+	PrizeLabel      string                 `protobuf:"bytes,7,opt,name=prize_label,json=prizeLabel,proto3" json:"prize_label,omitempty"`
+	RewardCoins     int64                  `protobuf:"varint,8,opt,name=reward_coins,json=rewardCoins,proto3" json:"reward_coins,omitempty"`
+	RewardShards    uint32                 `protobuf:"varint,9,opt,name=reward_shards,json=rewardShards,proto3" json:"reward_shards,omitempty"`
+	FeverUntilMs    uint64                 `protobuf:"varint,10,opt,name=fever_until_ms,json=feverUntilMs,proto3" json:"fever_until_ms,omitempty"`
+	WinnerCoins     int64                  `protobuf:"varint,11,opt,name=winner_coins,json=winnerCoins,proto3" json:"winner_coins,omitempty"`
+	RedPacketId     uint64                 `protobuf:"varint,12,opt,name=red_packet_id,json=redPacketId,proto3" json:"red_packet_id,omitempty"` // >0 spawns clickable table red packet for teammates
+	RedPacketCoins  int64                  `protobuf:"varint,13,opt,name=red_packet_coins,json=redPacketCoins,proto3" json:"red_packet_coins,omitempty"`
+	RedPacketExpMs  uint64                 `protobuf:"varint,14,opt,name=red_packet_exp_ms,json=redPacketExpMs,proto3" json:"red_packet_exp_ms,omitempty"`
+	ServerTimeMs    uint64                 `protobuf:"varint,15,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *FishingFortuneWheelBroadcast) Reset() {
+	*x = FishingFortuneWheelBroadcast{}
+	mi := &file_fishing_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingFortuneWheelBroadcast) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingFortuneWheelBroadcast) ProtoMessage() {}
+
+func (x *FishingFortuneWheelBroadcast) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingFortuneWheelBroadcast.ProtoReflect.Descriptor instead.
+func (*FishingFortuneWheelBroadcast) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWheelId() uint64 {
+	if x != nil {
+		return x.WheelId
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWinnerSeatIndex() uint32 {
+	if x != nil {
+		return x.WinnerSeatIndex
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWinnerPlayerId() uint64 {
+	if x != nil {
+		return x.WinnerPlayerId
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWinnerName() string {
+	if x != nil {
+		return x.WinnerName
+	}
+	return ""
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWinSliceIndex() uint32 {
+	if x != nil {
+		return x.WinSliceIndex
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetPrizeLabel() string {
+	if x != nil {
+		return x.PrizeLabel
+	}
+	return ""
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRewardCoins() int64 {
+	if x != nil {
+		return x.RewardCoins
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRewardShards() uint32 {
+	if x != nil {
+		return x.RewardShards
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetFeverUntilMs() uint64 {
+	if x != nil {
+		return x.FeverUntilMs
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetWinnerCoins() int64 {
+	if x != nil {
+		return x.WinnerCoins
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRedPacketId() uint64 {
+	if x != nil {
+		return x.RedPacketId
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRedPacketCoins() int64 {
+	if x != nil {
+		return x.RedPacketCoins
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetRedPacketExpMs() uint64 {
+	if x != nil {
+		return x.RedPacketExpMs
+	}
+	return 0
+}
+
+func (x *FishingFortuneWheelBroadcast) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingRedPacketClaimRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RedPacketId   uint64                 `protobuf:"varint,1,opt,name=red_packet_id,json=redPacketId,proto3" json:"red_packet_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingRedPacketClaimRequest) Reset() {
+	*x = FishingRedPacketClaimRequest{}
+	mi := &file_fishing_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingRedPacketClaimRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingRedPacketClaimRequest) ProtoMessage() {}
+
+func (x *FishingRedPacketClaimRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingRedPacketClaimRequest.ProtoReflect.Descriptor instead.
+func (*FishingRedPacketClaimRequest) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *FishingRedPacketClaimRequest) GetRedPacketId() uint64 {
+	if x != nil {
+		return x.RedPacketId
+	}
+	return 0
+}
+
+type FishingRedPacketClaimResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	RoomId          uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	RedPacketId     uint64                 `protobuf:"varint,2,opt,name=red_packet_id,json=redPacketId,proto3" json:"red_packet_id,omitempty"`
+	Success         bool                   `protobuf:"varint,3,opt,name=success,proto3" json:"success,omitempty"`
+	Message         string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	ClaimerSeat     uint32                 `protobuf:"varint,5,opt,name=claimer_seat,json=claimerSeat,proto3" json:"claimer_seat,omitempty"`
+	ClaimerPlayerId uint64                 `protobuf:"varint,6,opt,name=claimer_player_id,json=claimerPlayerId,proto3" json:"claimer_player_id,omitempty"`
+	ClaimerName     string                 `protobuf:"bytes,7,opt,name=claimer_name,json=claimerName,proto3" json:"claimer_name,omitempty"`
+	RewardCoins     int64                  `protobuf:"varint,8,opt,name=reward_coins,json=rewardCoins,proto3" json:"reward_coins,omitempty"`
+	PlayerCoins     int64                  `protobuf:"varint,9,opt,name=player_coins,json=playerCoins,proto3" json:"player_coins,omitempty"`
+	ServerTimeMs    uint64                 `protobuf:"varint,10,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *FishingRedPacketClaimResponse) Reset() {
+	*x = FishingRedPacketClaimResponse{}
+	mi := &file_fishing_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingRedPacketClaimResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingRedPacketClaimResponse) ProtoMessage() {}
+
+func (x *FishingRedPacketClaimResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingRedPacketClaimResponse.ProtoReflect.Descriptor instead.
+func (*FishingRedPacketClaimResponse) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *FishingRedPacketClaimResponse) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetRedPacketId() uint64 {
+	if x != nil {
+		return x.RedPacketId
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *FishingRedPacketClaimResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *FishingRedPacketClaimResponse) GetClaimerSeat() uint32 {
+	if x != nil {
+		return x.ClaimerSeat
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetClaimerPlayerId() uint64 {
+	if x != nil {
+		return x.ClaimerPlayerId
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetClaimerName() string {
+	if x != nil {
+		return x.ClaimerName
+	}
+	return ""
+}
+
+func (x *FishingRedPacketClaimResponse) GetRewardCoins() int64 {
+	if x != nil {
+		return x.RewardCoins
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetPlayerCoins() int64 {
+	if x != nil {
+		return x.PlayerCoins
+	}
+	return 0
+}
+
+func (x *FishingRedPacketClaimResponse) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
+type FishingRaceState struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	RaceId           uint64                 `protobuf:"varint,1,opt,name=race_id,json=raceId,proto3" json:"race_id,omitempty"`
+	Active           bool                   `protobuf:"varint,2,opt,name=active,proto3" json:"active,omitempty"`
+	StartedAtMs      uint64                 `protobuf:"varint,3,opt,name=started_at_ms,json=startedAtMs,proto3" json:"started_at_ms,omitempty"`
+	EndsAtMs         uint64                 `protobuf:"varint,4,opt,name=ends_at_ms,json=endsAtMs,proto3" json:"ends_at_ms,omitempty"`
+	Scores           []uint32               `protobuf:"varint,5,rep,packed,name=scores,proto3" json:"scores,omitempty"`                                     // 4 entries indexed by seat_index 0..3
+	LeaderSeatIndex  int32                  `protobuf:"varint,6,opt,name=leader_seat_index,json=leaderSeatIndex,proto3" json:"leader_seat_index,omitempty"` // -1 when no leader yet
+	WinnerPlayerId   uint64                 `protobuf:"varint,7,opt,name=winner_player_id,json=winnerPlayerId,proto3" json:"winner_player_id,omitempty"`
+	WinnerName       string                 `protobuf:"bytes,8,opt,name=winner_name,json=winnerName,proto3" json:"winner_name,omitempty"`
+	WinnerBonusCoins int64                  `protobuf:"varint,9,opt,name=winner_bonus_coins,json=winnerBonusCoins,proto3" json:"winner_bonus_coins,omitempty"`
+	WinnerShards     uint32                 `protobuf:"varint,10,opt,name=winner_shards,json=winnerShards,proto3" json:"winner_shards,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *FishingRaceState) Reset() {
+	*x = FishingRaceState{}
+	mi := &file_fishing_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingRaceState) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingRaceState) ProtoMessage() {}
+
+func (x *FishingRaceState) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingRaceState.ProtoReflect.Descriptor instead.
+func (*FishingRaceState) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *FishingRaceState) GetRaceId() uint64 {
+	if x != nil {
+		return x.RaceId
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetActive() bool {
+	if x != nil {
+		return x.Active
+	}
+	return false
+}
+
+func (x *FishingRaceState) GetStartedAtMs() uint64 {
+	if x != nil {
+		return x.StartedAtMs
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetEndsAtMs() uint64 {
+	if x != nil {
+		return x.EndsAtMs
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetScores() []uint32 {
+	if x != nil {
+		return x.Scores
+	}
+	return nil
+}
+
+func (x *FishingRaceState) GetLeaderSeatIndex() int32 {
+	if x != nil {
+		return x.LeaderSeatIndex
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetWinnerPlayerId() uint64 {
+	if x != nil {
+		return x.WinnerPlayerId
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetWinnerName() string {
+	if x != nil {
+		return x.WinnerName
+	}
+	return ""
+}
+
+func (x *FishingRaceState) GetWinnerBonusCoins() int64 {
+	if x != nil {
+		return x.WinnerBonusCoins
+	}
+	return 0
+}
+
+func (x *FishingRaceState) GetWinnerShards() uint32 {
+	if x != nil {
+		return x.WinnerShards
+	}
+	return 0
+}
+
+type FishingRaceBroadcast struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RoomId        uint64                 `protobuf:"varint,1,opt,name=room_id,json=roomId,proto3" json:"room_id,omitempty"`
+	Race          *FishingRaceState      `protobuf:"bytes,2,opt,name=race,proto3" json:"race,omitempty"`
+	Finished      bool                   `protobuf:"varint,3,opt,name=finished,proto3" json:"finished,omitempty"`
+	ServerTimeMs  uint64                 `protobuf:"varint,4,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FishingRaceBroadcast) Reset() {
+	*x = FishingRaceBroadcast{}
+	mi := &file_fishing_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FishingRaceBroadcast) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FishingRaceBroadcast) ProtoMessage() {}
+
+func (x *FishingRaceBroadcast) ProtoReflect() protoreflect.Message {
+	mi := &file_fishing_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FishingRaceBroadcast.ProtoReflect.Descriptor instead.
+func (*FishingRaceBroadcast) Descriptor() ([]byte, []int) {
+	return file_fishing_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *FishingRaceBroadcast) GetRoomId() uint64 {
+	if x != nil {
+		return x.RoomId
+	}
+	return 0
+}
+
+func (x *FishingRaceBroadcast) GetRace() *FishingRaceState {
+	if x != nil {
+		return x.Race
+	}
+	return nil
+}
+
+func (x *FishingRaceBroadcast) GetFinished() bool {
+	if x != nil {
+		return x.Finished
+	}
+	return false
+}
+
+func (x *FishingRaceBroadcast) GetServerTimeMs() uint64 {
+	if x != nil {
+		return x.ServerTimeMs
+	}
+	return 0
+}
+
 var File_fishing_proto protoreflect.FileDescriptor
 
 const file_fishing_proto_rawDesc = "" +
@@ -3058,7 +4192,7 @@ const file_fishing_proto_rawDesc = "" +
 	"\tclient_ms\x18\x02 \x01(\x04R\bclientMs\"R\n" +
 	"\x18FishingHeartbeatResponse\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\rR\x03seq\x12$\n" +
-	"\x0eserver_time_ms\x18\x02 \x01(\x04R\fserverTimeMs\"\x80\x04\n" +
+	"\x0eserver_time_ms\x18\x02 \x01(\x04R\fserverTimeMs\"\xa1\x04\n" +
 	"\x0fFishingSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\rR\tseatIndex\x12\x1b\n" +
@@ -3078,7 +4212,9 @@ const file_fishing_proto_rawDesc = "" +
 	"\x0efever_until_ms\x18\r \x01(\x04R\ffeverUntilMs\x12\x1f\n" +
 	"\vcombo_count\x18\x0e \x01(\rR\n" +
 	"comboCount\x12!\n" +
-	"\fcannon_level\x18\x0f \x01(\rR\vcannonLevel\"\x8f\x04\n" +
+	"\fcannon_level\x18\x0f \x01(\rR\vcannonLevel\x12\x1f\n" +
+	"\vsword_ready\x18\x10 \x01(\bR\n" +
+	"swordReady\"\x8f\x04\n" +
 	"\x0eFishEntityInfo\x12\x17\n" +
 	"\afish_id\x18\x01 \x01(\x04R\x06fishId\x12#\n" +
 	"\rspecies_index\x18\x02 \x01(\rR\fspeciesIndex\x12\x19\n" +
@@ -3114,7 +4250,7 @@ const file_fishing_proto_rawDesc = "" +
 	"\rexpires_at_ms\x18\a \x01(\x04R\vexpiresAtMs\x12(\n" +
 	"\x10winner_player_id\x18\b \x01(\x04R\x0ewinnerPlayerId\x12\x1f\n" +
 	"\vwinner_name\x18\t \x01(\tR\n" +
-	"winnerName\"\x83\x03\n" +
+	"winnerName\"\xfa\x03\n" +
 	"\x14FishingTableSnapshot\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x122\n" +
 	"\bsea_zone\x18\x02 \x01(\x0e2\x17.fishing.FishingSeaZoneR\aseaZone\x12$\n" +
@@ -3124,7 +4260,12 @@ const file_fishing_proto_rawDesc = "" +
 	"\amax_bet\x18\x06 \x01(\rR\x06maxBet\x12.\n" +
 	"\x05seats\x18\a \x03(\v2\x18.fishing.FishingSeatInfoR\x05seats\x12/\n" +
 	"\x06fishes\x18\b \x03(\v2\x17.fishing.FishEntityInfoR\x06fishes\x12=\n" +
-	"\ractive_bounty\x18\t \x01(\v2\x18.fishing.TableBountyInfoR\factiveBounty\"\xbb\x01\n" +
+	"\ractive_bounty\x18\t \x01(\v2\x18.fishing.TableBountyInfoR\factiveBounty\x129\n" +
+	"\vactive_bond\x18\n" +
+	" \x01(\v2\x18.fishing.FactionBondInfoR\n" +
+	"activeBond\x12:\n" +
+	"\vactive_race\x18\v \x01(\v2\x19.fishing.FishingRaceStateR\n" +
+	"activeRace\"\xbb\x01\n" +
 	"\x11FishingSeatUpdate\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x1d\n" +
 	"\n" +
@@ -3287,7 +4428,106 @@ const file_fishing_proto_rawDesc = "" +
 	"\acatches\x18\t \x03(\v2\x1b.fishing.CaughtSpeciesCountR\acatches\"B\n" +
 	"\x12FishingErrorNotify\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\x05R\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage*\xcb\x06\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\xa0\x01\n" +
+	"\x0fFactionBondInfo\x125\n" +
+	"\tbond_type\x18\x01 \x01(\x0e2\x18.fishing.FactionBondTypeR\bbondType\x12!\n" +
+	"\fmember_count\x18\x02 \x01(\rR\vmemberCount\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x1d\n" +
+	"\n" +
+	"bonus_desc\x18\x04 \x01(\tR\tbonusDesc\"\xb0\x01\n" +
+	"\x18FishingFactionBondUpdate\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12,\n" +
+	"\x04bond\x18\x02 \x01(\v2\x18.fishing.FactionBondInfoR\x04bond\x12'\n" +
+	"\x0fnewly_activated\x18\x03 \x01(\bR\x0enewlyActivated\x12$\n" +
+	"\x0eserver_time_ms\x18\x04 \x01(\x04R\fserverTimeMs\"\xb7\x01\n" +
+	"\x17FishingSwordReadyNotify\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x1d\n" +
+	"\n" +
+	"seat_index\x18\x02 \x01(\rR\tseatIndex\x12\x1b\n" +
+	"\tplayer_id\x18\x03 \x01(\x04R\bplayerId\x12!\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\x12$\n" +
+	"\x0eserver_time_ms\x18\x05 \x01(\x04R\fserverTimeMs\"=\n" +
+	"\x17FishingFireSwordRequest\x12\"\n" +
+	"\raim_angle_deg\x18\x01 \x01(\x02R\vaimAngleDeg\"\xf6\x01\n" +
+	"\x19FishingFireSwordBroadcast\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x1d\n" +
+	"\n" +
+	"seat_index\x18\x02 \x01(\rR\tseatIndex\x12\x1b\n" +
+	"\tplayer_id\x18\x03 \x01(\x04R\bplayerId\x12\x19\n" +
+	"\bsword_id\x18\x04 \x01(\x04R\aswordId\x12\"\n" +
+	"\raim_angle_deg\x18\x05 \x01(\x02R\vaimAngleDeg\x12\x1f\n" +
+	"\vduration_ms\x18\x06 \x01(\rR\n" +
+	"durationMs\x12$\n" +
+	"\x0eserver_time_ms\x18\a \x01(\x04R\fserverTimeMs\"g\n" +
+	"\x18FishingSwordBurstRequest\x12\x19\n" +
+	"\bsword_id\x18\x01 \x01(\x04R\aswordId\x12\x17\n" +
+	"\aburst_x\x18\x02 \x01(\x02R\x06burstX\x12\x17\n" +
+	"\aburst_y\x18\x03 \x01(\x02R\x06burstY\"\xf3\x02\n" +
+	"\x1aFishingSwordBurstBroadcast\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x1d\n" +
+	"\n" +
+	"seat_index\x18\x02 \x01(\rR\tseatIndex\x12\x1b\n" +
+	"\tplayer_id\x18\x03 \x01(\x04R\bplayerId\x12\x19\n" +
+	"\bsword_id\x18\x04 \x01(\x04R\aswordId\x12\x17\n" +
+	"\aburst_x\x18\x05 \x01(\x02R\x06burstX\x12\x17\n" +
+	"\aburst_y\x18\x06 \x01(\x02R\x06burstY\x12,\n" +
+	"\x12total_reward_coins\x18\a \x01(\x03R\x10totalRewardCoins\x12!\n" +
+	"\fplayer_coins\x18\b \x01(\x03R\vplayerCoins\x12<\n" +
+	"\bcaptures\x18\t \x03(\v2 .fishing.FishingCaptureBroadcastR\bcaptures\x12$\n" +
+	"\x0eserver_time_ms\x18\n" +
+	" \x01(\x04R\fserverTimeMs\"\xc2\x04\n" +
+	"\x1cFishingFortuneWheelBroadcast\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x19\n" +
+	"\bwheel_id\x18\x02 \x01(\x04R\awheelId\x12*\n" +
+	"\x11winner_seat_index\x18\x03 \x01(\rR\x0fwinnerSeatIndex\x12(\n" +
+	"\x10winner_player_id\x18\x04 \x01(\x04R\x0ewinnerPlayerId\x12\x1f\n" +
+	"\vwinner_name\x18\x05 \x01(\tR\n" +
+	"winnerName\x12&\n" +
+	"\x0fwin_slice_index\x18\x06 \x01(\rR\rwinSliceIndex\x12\x1f\n" +
+	"\vprize_label\x18\a \x01(\tR\n" +
+	"prizeLabel\x12!\n" +
+	"\freward_coins\x18\b \x01(\x03R\vrewardCoins\x12#\n" +
+	"\rreward_shards\x18\t \x01(\rR\frewardShards\x12$\n" +
+	"\x0efever_until_ms\x18\n" +
+	" \x01(\x04R\ffeverUntilMs\x12!\n" +
+	"\fwinner_coins\x18\v \x01(\x03R\vwinnerCoins\x12\"\n" +
+	"\rred_packet_id\x18\f \x01(\x04R\vredPacketId\x12(\n" +
+	"\x10red_packet_coins\x18\r \x01(\x03R\x0eredPacketCoins\x12)\n" +
+	"\x11red_packet_exp_ms\x18\x0e \x01(\x04R\x0eredPacketExpMs\x12$\n" +
+	"\x0eserver_time_ms\x18\x0f \x01(\x04R\fserverTimeMs\"B\n" +
+	"\x1cFishingRedPacketClaimRequest\x12\"\n" +
+	"\rred_packet_id\x18\x01 \x01(\x04R\vredPacketId\"\xee\x02\n" +
+	"\x1dFishingRedPacketClaimResponse\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\"\n" +
+	"\rred_packet_id\x18\x02 \x01(\x04R\vredPacketId\x12\x18\n" +
+	"\asuccess\x18\x03 \x01(\bR\asuccess\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12!\n" +
+	"\fclaimer_seat\x18\x05 \x01(\rR\vclaimerSeat\x12*\n" +
+	"\x11claimer_player_id\x18\x06 \x01(\x04R\x0fclaimerPlayerId\x12!\n" +
+	"\fclaimer_name\x18\a \x01(\tR\vclaimerName\x12!\n" +
+	"\freward_coins\x18\b \x01(\x03R\vrewardCoins\x12!\n" +
+	"\fplayer_coins\x18\t \x01(\x03R\vplayerCoins\x12$\n" +
+	"\x0eserver_time_ms\x18\n" +
+	" \x01(\x04R\fserverTimeMs\"\xe7\x02\n" +
+	"\x10FishingRaceState\x12\x17\n" +
+	"\arace_id\x18\x01 \x01(\x04R\x06raceId\x12\x16\n" +
+	"\x06active\x18\x02 \x01(\bR\x06active\x12\"\n" +
+	"\rstarted_at_ms\x18\x03 \x01(\x04R\vstartedAtMs\x12\x1c\n" +
+	"\n" +
+	"ends_at_ms\x18\x04 \x01(\x04R\bendsAtMs\x12\x16\n" +
+	"\x06scores\x18\x05 \x03(\rR\x06scores\x12*\n" +
+	"\x11leader_seat_index\x18\x06 \x01(\x05R\x0fleaderSeatIndex\x12(\n" +
+	"\x10winner_player_id\x18\a \x01(\x04R\x0ewinnerPlayerId\x12\x1f\n" +
+	"\vwinner_name\x18\b \x01(\tR\n" +
+	"winnerName\x12,\n" +
+	"\x12winner_bonus_coins\x18\t \x01(\x03R\x10winnerBonusCoins\x12#\n" +
+	"\rwinner_shards\x18\n" +
+	" \x01(\rR\fwinnerShards\"\xa0\x01\n" +
+	"\x14FishingRaceBroadcast\x12\x17\n" +
+	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12-\n" +
+	"\x04race\x18\x02 \x01(\v2\x19.fishing.FishingRaceStateR\x04race\x12\x1a\n" +
+	"\bfinished\x18\x03 \x01(\bR\bfinished\x12$\n" +
+	"\x0eserver_time_ms\x18\x04 \x01(\x04R\fserverTimeMs*\xb0\t\n" +
 	"\fFishingMsgId\x12\x1b\n" +
 	"\x17FISHING_MSG_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x18MSG_FISHING_JOIN_SEA_REQ\x10ц\x03\x12\x1f\n" +
@@ -3313,12 +4553,28 @@ const file_fishing_proto_rawDesc = "" +
 	"\x1bMSG_FISHING_EMOTE_BROADCAST\x10\xf0\x86\x03\x12\x1f\n" +
 	"\x19MSG_FISHING_BOUNTY_NOTIFY\x10\xf1\x86\x03\x12\x1d\n" +
 	"\x17MSG_FISHING_BOSS_SETTLE\x10\xf2\x86\x03\x12\x1d\n" +
-	"\x17MSG_FISHING_BOSS_ATTACK\x10\xf3\x86\x03*\x89\x01\n" +
+	"\x17MSG_FISHING_BOSS_ATTACK\x10\xf3\x86\x03\x12\x1d\n" +
+	"\x17MSG_FISHING_BOND_UPDATE\x10\xf4\x86\x03\x12\x1d\n" +
+	"\x17MSG_FISHING_SWORD_READY\x10\xf5\x86\x03\x12 \n" +
+	"\x1aMSG_FISHING_FIRE_SWORD_REQ\x10\xf6\x86\x03\x12&\n" +
+	" MSG_FISHING_FIRE_SWORD_BROADCAST\x10\xf7\x86\x03\x12!\n" +
+	"\x1bMSG_FISHING_SWORD_BURST_REQ\x10\xf8\x86\x03\x12'\n" +
+	"!MSG_FISHING_SWORD_BURST_BROADCAST\x10\xf9\x86\x03\x12\x1f\n" +
+	"\x19MSG_FISHING_WHEEL_TRIGGER\x10\xfa\x86\x03\x12&\n" +
+	" MSG_FISHING_RED_PACKET_CLAIM_REQ\x10\xfb\x86\x03\x12'\n" +
+	"!MSG_FISHING_RED_PACKET_CLAIM_RESP\x10\xfc\x86\x03\x12\x1d\n" +
+	"\x17MSG_FISHING_RACE_UPDATE\x10\xfd\x86\x03*\xa7\x01\n" +
 	"\x0eFishSpecialTag\x12\x15\n" +
 	"\x11FISH_SPECIAL_NONE\x10\x00\x12 \n" +
 	"\x1cFISH_SPECIAL_CHAIN_LIGHTNING\x10\x01\x12\x1f\n" +
 	"\x1bFISH_SPECIAL_SHOCKWAVE_BOMB\x10\x02\x12\x1d\n" +
-	"\x19FISH_SPECIAL_GOLDEN_LUCKY\x10\x03*h\n" +
+	"\x19FISH_SPECIAL_GOLDEN_LUCKY\x10\x03\x12\x1c\n" +
+	"\x18FISH_SPECIAL_SWORD_CRATE\x10\x04*\x84\x01\n" +
+	"\x0fFactionBondType\x12\x15\n" +
+	"\x11FACTION_BOND_NONE\x10\x00\x12\x1f\n" +
+	"\x1bFACTION_BOND_THREE_KINGDOMS\x10\x01\x12\x1a\n" +
+	"\x16FACTION_BOND_LIANGSHAN\x10\x02\x12\x1d\n" +
+	"\x19FACTION_BOND_JOURNEY_WEST\x10\x03*h\n" +
 	"\x0eFishingSeaZone\x12\x18\n" +
 	"\x14SEA_ZONE_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vSEA_SHALLOW\x10\x01\x12\r\n" +
@@ -3347,68 +4603,87 @@ func file_fishing_proto_rawDescGZIP() []byte {
 	return file_fishing_proto_rawDescData
 }
 
-var file_fishing_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_fishing_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_fishing_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
+var file_fishing_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_fishing_proto_goTypes = []any{
-	(FishingMsgId)(0),                  // 0: fishing.FishingMsgId
-	(FishSpecialTag)(0),                // 1: fishing.FishSpecialTag
-	(FishingSeaZone)(0),                // 2: fishing.FishingSeaZone
-	(FishingSkillType)(0),              // 3: fishing.FishingSkillType
-	(*JoinSeaRequest)(nil),             // 4: fishing.JoinSeaRequest
-	(*JoinSeaResponse)(nil),            // 5: fishing.JoinSeaResponse
-	(*FishingTokenVerifyRequest)(nil),  // 6: fishing.FishingTokenVerifyRequest
-	(*FishingTokenVerifyResponse)(nil), // 7: fishing.FishingTokenVerifyResponse
-	(*FishingHeartbeatRequest)(nil),    // 8: fishing.FishingHeartbeatRequest
-	(*FishingHeartbeatResponse)(nil),   // 9: fishing.FishingHeartbeatResponse
-	(*FishingSeatInfo)(nil),            // 10: fishing.FishingSeatInfo
-	(*FishEntityInfo)(nil),             // 11: fishing.FishEntityInfo
-	(*TableBountyInfo)(nil),            // 12: fishing.TableBountyInfo
-	(*FishingTableSnapshot)(nil),       // 13: fishing.FishingTableSnapshot
-	(*FishingSeatUpdate)(nil),          // 14: fishing.FishingSeatUpdate
-	(*FishSpawnBatch)(nil),             // 15: fishing.FishSpawnBatch
-	(*FishingFireRequest)(nil),         // 16: fishing.FishingFireRequest
-	(*FishingFireBroadcast)(nil),       // 17: fishing.FishingFireBroadcast
-	(*FishingHitRequest)(nil),          // 18: fishing.FishingHitRequest
-	(*FishingCaptureBroadcast)(nil),    // 19: fishing.FishingCaptureBroadcast
-	(*BossContributionEntry)(nil),      // 20: fishing.BossContributionEntry
-	(*FishingBossSettleBroadcast)(nil), // 21: fishing.FishingBossSettleBroadcast
-	(*FishingSwitchCannonRequest)(nil), // 22: fishing.FishingSwitchCannonRequest
-	(*FishingCastSkillRequest)(nil),    // 23: fishing.FishingCastSkillRequest
-	(*FishingSkillBroadcast)(nil),      // 24: fishing.FishingSkillBroadcast
-	(*BossAttackSeatOutcome)(nil),      // 25: fishing.BossAttackSeatOutcome
-	(*FishingBossAttackBroadcast)(nil), // 26: fishing.FishingBossAttackBroadcast
-	(*FishingEmoteRequest)(nil),        // 27: fishing.FishingEmoteRequest
-	(*FishingEmoteBroadcast)(nil),      // 28: fishing.FishingEmoteBroadcast
-	(*FishingBountyNotify)(nil),        // 29: fishing.FishingBountyNotify
-	(*FishingLeaveTableRequest)(nil),   // 30: fishing.FishingLeaveTableRequest
-	(*CaughtSpeciesCount)(nil),         // 31: fishing.CaughtSpeciesCount
-	(*FishingLeaveTableResponse)(nil),  // 32: fishing.FishingLeaveTableResponse
-	(*FishingErrorNotify)(nil),         // 33: fishing.FishingErrorNotify
+	(FishingMsgId)(0),                     // 0: fishing.FishingMsgId
+	(FishSpecialTag)(0),                   // 1: fishing.FishSpecialTag
+	(FactionBondType)(0),                  // 2: fishing.FactionBondType
+	(FishingSeaZone)(0),                   // 3: fishing.FishingSeaZone
+	(FishingSkillType)(0),                 // 4: fishing.FishingSkillType
+	(*JoinSeaRequest)(nil),                // 5: fishing.JoinSeaRequest
+	(*JoinSeaResponse)(nil),               // 6: fishing.JoinSeaResponse
+	(*FishingTokenVerifyRequest)(nil),     // 7: fishing.FishingTokenVerifyRequest
+	(*FishingTokenVerifyResponse)(nil),    // 8: fishing.FishingTokenVerifyResponse
+	(*FishingHeartbeatRequest)(nil),       // 9: fishing.FishingHeartbeatRequest
+	(*FishingHeartbeatResponse)(nil),      // 10: fishing.FishingHeartbeatResponse
+	(*FishingSeatInfo)(nil),               // 11: fishing.FishingSeatInfo
+	(*FishEntityInfo)(nil),                // 12: fishing.FishEntityInfo
+	(*TableBountyInfo)(nil),               // 13: fishing.TableBountyInfo
+	(*FishingTableSnapshot)(nil),          // 14: fishing.FishingTableSnapshot
+	(*FishingSeatUpdate)(nil),             // 15: fishing.FishingSeatUpdate
+	(*FishSpawnBatch)(nil),                // 16: fishing.FishSpawnBatch
+	(*FishingFireRequest)(nil),            // 17: fishing.FishingFireRequest
+	(*FishingFireBroadcast)(nil),          // 18: fishing.FishingFireBroadcast
+	(*FishingHitRequest)(nil),             // 19: fishing.FishingHitRequest
+	(*FishingCaptureBroadcast)(nil),       // 20: fishing.FishingCaptureBroadcast
+	(*BossContributionEntry)(nil),         // 21: fishing.BossContributionEntry
+	(*FishingBossSettleBroadcast)(nil),    // 22: fishing.FishingBossSettleBroadcast
+	(*FishingSwitchCannonRequest)(nil),    // 23: fishing.FishingSwitchCannonRequest
+	(*FishingCastSkillRequest)(nil),       // 24: fishing.FishingCastSkillRequest
+	(*FishingSkillBroadcast)(nil),         // 25: fishing.FishingSkillBroadcast
+	(*BossAttackSeatOutcome)(nil),         // 26: fishing.BossAttackSeatOutcome
+	(*FishingBossAttackBroadcast)(nil),    // 27: fishing.FishingBossAttackBroadcast
+	(*FishingEmoteRequest)(nil),           // 28: fishing.FishingEmoteRequest
+	(*FishingEmoteBroadcast)(nil),         // 29: fishing.FishingEmoteBroadcast
+	(*FishingBountyNotify)(nil),           // 30: fishing.FishingBountyNotify
+	(*FishingLeaveTableRequest)(nil),      // 31: fishing.FishingLeaveTableRequest
+	(*CaughtSpeciesCount)(nil),            // 32: fishing.CaughtSpeciesCount
+	(*FishingLeaveTableResponse)(nil),     // 33: fishing.FishingLeaveTableResponse
+	(*FishingErrorNotify)(nil),            // 34: fishing.FishingErrorNotify
+	(*FactionBondInfo)(nil),               // 35: fishing.FactionBondInfo
+	(*FishingFactionBondUpdate)(nil),      // 36: fishing.FishingFactionBondUpdate
+	(*FishingSwordReadyNotify)(nil),       // 37: fishing.FishingSwordReadyNotify
+	(*FishingFireSwordRequest)(nil),       // 38: fishing.FishingFireSwordRequest
+	(*FishingFireSwordBroadcast)(nil),     // 39: fishing.FishingFireSwordBroadcast
+	(*FishingSwordBurstRequest)(nil),      // 40: fishing.FishingSwordBurstRequest
+	(*FishingSwordBurstBroadcast)(nil),    // 41: fishing.FishingSwordBurstBroadcast
+	(*FishingFortuneWheelBroadcast)(nil),  // 42: fishing.FishingFortuneWheelBroadcast
+	(*FishingRedPacketClaimRequest)(nil),  // 43: fishing.FishingRedPacketClaimRequest
+	(*FishingRedPacketClaimResponse)(nil), // 44: fishing.FishingRedPacketClaimResponse
+	(*FishingRaceState)(nil),              // 45: fishing.FishingRaceState
+	(*FishingRaceBroadcast)(nil),          // 46: fishing.FishingRaceBroadcast
 }
 var file_fishing_proto_depIdxs = []int32{
-	2,  // 0: fishing.JoinSeaRequest.sea_zone:type_name -> fishing.FishingSeaZone
-	2,  // 1: fishing.JoinSeaResponse.sea_zone:type_name -> fishing.FishingSeaZone
-	13, // 2: fishing.FishingTokenVerifyResponse.snapshot:type_name -> fishing.FishingTableSnapshot
+	3,  // 0: fishing.JoinSeaRequest.sea_zone:type_name -> fishing.FishingSeaZone
+	3,  // 1: fishing.JoinSeaResponse.sea_zone:type_name -> fishing.FishingSeaZone
+	14, // 2: fishing.FishingTokenVerifyResponse.snapshot:type_name -> fishing.FishingTableSnapshot
 	1,  // 3: fishing.FishEntityInfo.special_tag:type_name -> fishing.FishSpecialTag
-	2,  // 4: fishing.FishingTableSnapshot.sea_zone:type_name -> fishing.FishingSeaZone
-	10, // 5: fishing.FishingTableSnapshot.seats:type_name -> fishing.FishingSeatInfo
-	11, // 6: fishing.FishingTableSnapshot.fishes:type_name -> fishing.FishEntityInfo
-	12, // 7: fishing.FishingTableSnapshot.active_bounty:type_name -> fishing.TableBountyInfo
-	10, // 8: fishing.FishingSeatUpdate.seat:type_name -> fishing.FishingSeatInfo
-	11, // 9: fishing.FishSpawnBatch.fishes:type_name -> fishing.FishEntityInfo
-	1,  // 10: fishing.FishingCaptureBroadcast.triggered_special:type_name -> fishing.FishSpecialTag
-	20, // 11: fishing.FishingBossSettleBroadcast.entries:type_name -> fishing.BossContributionEntry
-	3,  // 12: fishing.FishingCastSkillRequest.skill:type_name -> fishing.FishingSkillType
-	3,  // 13: fishing.FishingSkillBroadcast.skill:type_name -> fishing.FishingSkillType
-	19, // 14: fishing.FishingSkillBroadcast.captures:type_name -> fishing.FishingCaptureBroadcast
-	25, // 15: fishing.FishingBossAttackBroadcast.outcomes:type_name -> fishing.BossAttackSeatOutcome
-	12, // 16: fishing.FishingBountyNotify.bounty:type_name -> fishing.TableBountyInfo
-	31, // 17: fishing.FishingLeaveTableResponse.catches:type_name -> fishing.CaughtSpeciesCount
-	18, // [18:18] is the sub-list for method output_type
-	18, // [18:18] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	3,  // 4: fishing.FishingTableSnapshot.sea_zone:type_name -> fishing.FishingSeaZone
+	11, // 5: fishing.FishingTableSnapshot.seats:type_name -> fishing.FishingSeatInfo
+	12, // 6: fishing.FishingTableSnapshot.fishes:type_name -> fishing.FishEntityInfo
+	13, // 7: fishing.FishingTableSnapshot.active_bounty:type_name -> fishing.TableBountyInfo
+	35, // 8: fishing.FishingTableSnapshot.active_bond:type_name -> fishing.FactionBondInfo
+	45, // 9: fishing.FishingTableSnapshot.active_race:type_name -> fishing.FishingRaceState
+	11, // 10: fishing.FishingSeatUpdate.seat:type_name -> fishing.FishingSeatInfo
+	12, // 11: fishing.FishSpawnBatch.fishes:type_name -> fishing.FishEntityInfo
+	1,  // 12: fishing.FishingCaptureBroadcast.triggered_special:type_name -> fishing.FishSpecialTag
+	21, // 13: fishing.FishingBossSettleBroadcast.entries:type_name -> fishing.BossContributionEntry
+	4,  // 14: fishing.FishingCastSkillRequest.skill:type_name -> fishing.FishingSkillType
+	4,  // 15: fishing.FishingSkillBroadcast.skill:type_name -> fishing.FishingSkillType
+	20, // 16: fishing.FishingSkillBroadcast.captures:type_name -> fishing.FishingCaptureBroadcast
+	26, // 17: fishing.FishingBossAttackBroadcast.outcomes:type_name -> fishing.BossAttackSeatOutcome
+	13, // 18: fishing.FishingBountyNotify.bounty:type_name -> fishing.TableBountyInfo
+	32, // 19: fishing.FishingLeaveTableResponse.catches:type_name -> fishing.CaughtSpeciesCount
+	2,  // 20: fishing.FactionBondInfo.bond_type:type_name -> fishing.FactionBondType
+	35, // 21: fishing.FishingFactionBondUpdate.bond:type_name -> fishing.FactionBondInfo
+	20, // 22: fishing.FishingSwordBurstBroadcast.captures:type_name -> fishing.FishingCaptureBroadcast
+	45, // 23: fishing.FishingRaceBroadcast.race:type_name -> fishing.FishingRaceState
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_fishing_proto_init() }
@@ -3421,8 +4696,8 @@ func file_fishing_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fishing_proto_rawDesc), len(file_fishing_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   30,
+			NumEnums:      5,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

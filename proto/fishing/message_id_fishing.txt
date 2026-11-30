@@ -23,3 +23,13 @@
 50033=FishingBountyNotify
 50034=FishingBossSettleBroadcast
 50035=FishingBossAttackBroadcast
+50036=FishingFactionBondUpdate
+50037=FishingSwordReadyNotify
+50038=FishingFireSwordRequest
+50039=FishingFireSwordBroadcast
+50040=FishingSwordBurstRequest
+50041=FishingSwordBurstBroadcast
+50042=FishingFortuneWheelBroadcast
+50043=FishingRedPacketClaimRequest
+50044=FishingRedPacketClaimResponse
+50045=FishingRaceBroadcast

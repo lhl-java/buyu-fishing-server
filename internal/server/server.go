@@ -588,6 +588,26 @@ func (s *Server) runSessionLoop(sender room.Sender, nextFrame func() (codec.Fram
 			if proto.Unmarshal(frame.Payload, &req) == nil {
 				s.manager.HandleEmote(activeRoom, seatIdx, &req)
 			}
+		case "fishing.FishingFireSwordRequest", "FishingFireSwordRequest":
+			var req fishingpb.FishingFireSwordRequest
+			if proto.Unmarshal(frame.Payload, &req) == nil {
+				if errMsg := s.manager.HandleFireSword(activeRoom, seatIdx, &req); errMsg != nil {
+					_ = sender.SendProto(errMsg)
+				}
+			}
+		case "fishing.FishingSwordBurstRequest", "FishingSwordBurstRequest":
+			var req fishingpb.FishingSwordBurstRequest
+			if proto.Unmarshal(frame.Payload, &req) == nil {
+				s.manager.HandleSwordBurst(activeRoom, seatIdx, &req)
+			}
+		case "fishing.FishingRedPacketClaimRequest", "FishingRedPacketClaimRequest":
+			var req fishingpb.FishingRedPacketClaimRequest
+			if proto.Unmarshal(frame.Payload, &req) == nil {
+				resp := s.manager.HandleRedPacketClaim(activeRoom, seatIdx, &req)
+				if resp != nil && !resp.Success {
+					_ = sender.SendProto(resp)
+				}
+			}
 		case "fishing.FishingLeaveTableRequest", "FishingLeaveTableRequest":
 			explicitLeave = true
 			resp := s.manager.Detach(activeRoom, seatIdx, sender, true)

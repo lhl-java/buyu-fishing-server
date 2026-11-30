@@ -35,11 +35,23 @@ enum FishingMsgId {
   MSG_FISHING_ERROR_NOTIFY      = 50030;
 
   // High-fun multiplayer room interactions (formations, bounty, fever, emotes, Boss attack)
-  MSG_FISHING_EMOTE_REQ         = 50031;
-  MSG_FISHING_EMOTE_BROADCAST   = 50032;
-  MSG_FISHING_BOUNTY_NOTIFY     = 50033;
-  MSG_FISHING_BOSS_SETTLE       = 50034;
-  MSG_FISHING_BOSS_ATTACK       = 50035;
+  MSG_FISHING_EMOTE_REQ             = 50031;
+  MSG_FISHING_EMOTE_BROADCAST       = 50032;
+  MSG_FISHING_BOUNTY_NOTIFY         = 50033;
+  MSG_FISHING_BOSS_SETTLE           = 50034;
+  MSG_FISHING_BOSS_ATTACK           = 50035;
+
+  // Festive multiplayer-v3 gameplay modes (Faction Bond, Guanhai Xianjian, Spring Fortune Wheel + Red Packet, 60s Race)
+  MSG_FISHING_BOND_UPDATE           = 50036;
+  MSG_FISHING_SWORD_READY           = 50037;
+  MSG_FISHING_FIRE_SWORD_REQ        = 50038;
+  MSG_FISHING_FIRE_SWORD_BROADCAST  = 50039;
+  MSG_FISHING_SWORD_BURST_REQ       = 50040;
+  MSG_FISHING_SWORD_BURST_BROADCAST = 50041;
+  MSG_FISHING_WHEEL_TRIGGER         = 50042;
+  MSG_FISHING_RED_PACKET_CLAIM_REQ  = 50043;
+  MSG_FISHING_RED_PACKET_CLAIM_RESP = 50044;
+  MSG_FISHING_RACE_UPDATE           = 50045;
 }
 
 enum FishSpecialTag {
@@ -47,6 +59,14 @@ enum FishSpecialTag {
   FISH_SPECIAL_CHAIN_LIGHTNING = 1; // Sweeps nearby fishes with lightning chain on capture
   FISH_SPECIAL_SHOCKWAVE_BOMB  = 2; // Radial shockwave sweeping fishes & damaging Boss
   FISH_SPECIAL_GOLDEN_LUCKY    = 3; // 2x coin payout + guaranteed shards & shells
+  FISH_SPECIAL_SWORD_CRATE     = 4; // Grants 1 free Guanhai Xianjian super-weapon upon capture
+}
+
+enum FactionBondType {
+  FACTION_BOND_NONE           = 0;
+  FACTION_BOND_THREE_KINGDOMS = 1; // 三国齐心 (关羽/诸葛亮/赵云)
+  FACTION_BOND_LIANGSHAN      = 2; // 梁山聚义 (鲁智深/林冲/武松)
+  FACTION_BOND_JOURNEY_WEST   = 3; // 齐天闹海 (孙悟空/猪八戒/哪吒)
 }
 
 enum FishingSeaZone {
@@ -132,6 +152,7 @@ message FishingSeatInfo {
   uint64 fever_until_ms = 13; // Active Spirit Fever end timestamp
   uint32 combo_count    = 14;
   uint32 cannon_level   = 15;
+  bool sword_ready      = 16; // True when seat holds a free Guanhai Xianjian super weapon
 }
 
 message FishEntityInfo {
@@ -177,6 +198,8 @@ message FishingTableSnapshot {
   repeated FishingSeatInfo seats = 7;
   repeated FishEntityInfo fishes = 8;
   TableBountyInfo active_bounty  = 9;
+  FactionBondInfo active_bond    = 10;
+  FishingRaceState active_race   = 11;
 }
 
 message FishingSeatUpdate {
@@ -358,4 +381,114 @@ message FishingLeaveTableResponse {
 message FishingErrorNotify {
   int32 code     = 1;
   string message = 2;
+}
+
+message FactionBondInfo {
+  FactionBondType bond_type = 1;
+  uint32 member_count       = 2; // 2..4 seated teammates of same classical faction
+  string title              = 3; // 三国齐心 / 梁山聚义 / 齐天闹海
+  string bonus_desc         = 4;
+}
+
+message FishingFactionBondUpdate {
+  uint64 room_id        = 1;
+  FactionBondInfo bond  = 2;
+  bool newly_activated  = 3;
+  uint64 server_time_ms = 4;
+}
+
+message FishingSwordReadyNotify {
+  uint64 room_id        = 1;
+  uint32 seat_index     = 2;
+  uint64 player_id      = 3;
+  string display_name   = 4;
+  uint64 server_time_ms = 5;
+}
+
+message FishingFireSwordRequest {
+  float aim_angle_deg   = 1;
+}
+
+message FishingFireSwordBroadcast {
+  uint64 room_id        = 1;
+  uint32 seat_index     = 2;
+  uint64 player_id      = 3;
+  uint64 sword_id       = 4;
+  float aim_angle_deg   = 5;
+  uint32 duration_ms    = 6; // 5000ms ricochet flight
+  uint64 server_time_ms = 7;
+}
+
+message FishingSwordBurstRequest {
+  uint64 sword_id       = 1;
+  float burst_x         = 2;
+  float burst_y         = 3;
+}
+
+message FishingSwordBurstBroadcast {
+  uint64 room_id                            = 1;
+  uint32 seat_index                         = 2;
+  uint64 player_id                          = 3;
+  uint64 sword_id                           = 4;
+  float burst_x                             = 5;
+  float burst_y                             = 6;
+  int64 total_reward_coins                  = 7;
+  int64 player_coins                        = 8;
+  repeated FishingCaptureBroadcast captures = 9;
+  uint64 server_time_ms                     = 10;
+}
+
+message FishingFortuneWheelBroadcast {
+  uint64 room_id           = 1;
+  uint64 wheel_id          = 2;
+  uint32 winner_seat_index = 3;
+  uint64 winner_player_id  = 4;
+  string winner_name       = 5;
+  uint32 win_slice_index   = 6; // 0..7 clockwise from top pointer (0 deg)
+  string prize_label       = 7;
+  int64 reward_coins       = 8;
+  uint32 reward_shards     = 9;
+  uint64 fever_until_ms    = 10;
+  int64 winner_coins       = 11;
+  uint64 red_packet_id     = 12; // >0 spawns clickable table red packet for teammates
+  int64 red_packet_coins   = 13;
+  uint64 red_packet_exp_ms = 14;
+  uint64 server_time_ms    = 15;
+}
+
+message FishingRedPacketClaimRequest {
+  uint64 red_packet_id     = 1;
+}
+
+message FishingRedPacketClaimResponse {
+  uint64 room_id           = 1;
+  uint64 red_packet_id     = 2;
+  bool success             = 3;
+  string message           = 4;
+  uint32 claimer_seat      = 5;
+  uint64 claimer_player_id = 6;
+  string claimer_name      = 7;
+  int64 reward_coins       = 8;
+  int64 player_coins       = 9;
+  uint64 server_time_ms    = 10;
+}
+
+message FishingRaceState {
+  uint64 race_id           = 1;
+  bool active              = 2;
+  uint64 started_at_ms     = 3;
+  uint64 ends_at_ms        = 4;
+  repeated uint32 scores   = 5; // 4 entries indexed by seat_index 0..3
+  int32 leader_seat_index  = 6; // -1 when no leader yet
+  uint64 winner_player_id  = 7;
+  string winner_name       = 8;
+  int64 winner_bonus_coins = 9;
+  uint32 winner_shards     = 10;
+}
+
+message FishingRaceBroadcast {
+  uint64 room_id           = 1;
+  FishingRaceState race    = 2;
+  bool finished            = 3;
+  uint64 server_time_ms    = 4;
 }

@@ -224,8 +224,22 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 		RoomId: j2.RoomID, PlayerId: 10002, DisplayName: "微信渔仙",
 		TicketPayload: p2Payload, TicketSignature: p2Sig,
 	})
-	_ = ws.readFrame(t)                // VerifyResp
+	fV2 := ws.readFrame(t)                // VerifyResp (contains active 齐天闹海 bond!)
+	var v2 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fV2.Payload, &v2)
+	if !v2.Success || v2.Snapshot.ActiveBond == nil || v2.Snapshot.ActiveBond.BondType != fishingpb.FactionBondType_FACTION_BOND_JOURNEY_WEST || v2.Snapshot.ActiveBond.MemberCount != 2 {
+		t.Fatalf("expected Journey-to-the-West faction bond (Sun Wukong + Ne Zha) in P2 snapshot, got %+v", v2.Snapshot.GetActiveBond())
+	}
 	_, _ = codec.ReadStreamFrame(tcpConn) // SeatUpdate for P2
+	fBond, _ := codec.ReadStreamFrame(tcpConn) // FishingFactionBondUpdate for P1
+	if fBond.TypeName != "fishing.FishingFactionBondUpdate" {
+		t.Fatalf("expected FishingFactionBondUpdate on P1 TCP, got %s", fBond.TypeName)
+	}
+	var bondUpd fishingpb.FishingFactionBondUpdate
+	_ = proto.Unmarshal(fBond.Payload, &bondUpd)
+	if !bondUpd.NewlyActivated || bondUpd.Bond.Title != "齐天闹海" {
+		t.Fatalf("unexpected faction bond broadcast: %+v", &bondUpd)
+	}
 
 	// 3. P2 sends quick tactical emote over WS -> P1 receives FishingEmoteBroadcast on TCP
 	ws.sendProto(t, &fishingpb.FishingEmoteRequest{EmoteId: "focus-boss"})
@@ -368,13 +382,128 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 		t.Fatalf("expected Sun Wukong Golden Lucky passive (>=5 shards), got special=%v shards=%d", capGold.TriggeredSpecial, capGold.DropShards)
 	}
 
+	// 4g. Multiplayer-v3: 60s Table Fishing King Race -> start race, capture sword-crate fish, fire & burst Guanhai Xianjian, settle race!
+	raceStart := sv.Manager().StartRaceNow(j1.RoomID)
+	if raceStart == nil || !raceStart.Race.Active {
+		t.Fatalf("failed to start 60s fishing race")
+	}
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	// Spawn Sword-Bearer fish -> P1 captures it -> unlocks Guanhai Xianjian + adds Race score!
+	swordFish := sv.Manager().SpawnSpecialFishNow(j1.RoomID, fishingpb.FishSpecialTag_FISH_SPECIAL_SWORD_CRATE)
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	rawFireSw, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 4, AimAngleDeg: 90, TargetFishId: swordFish.FishId})
+	_, _ = tcpConn.Write(rawFireSw)
+	fFireSw, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var fbSw fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(fFireSw.Payload, &fbSw)
+
+	rawHitSw, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fbSw.BulletId, FishId: swordFish.FishId})
+	_, _ = tcpConn.Write(rawHitSw)
+	// P1 capture triggers: CaptureBroadcast + SwordReadyNotify + RaceUpdate
+	fCapSw, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	fSwReady, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	fRaceUpd, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var capSw fishingpb.FishingCaptureBroadcast
+	_ = proto.Unmarshal(fCapSw.Payload, &capSw)
+	if !capSw.Captured || capSw.TriggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_SWORD_CRATE {
+		t.Fatalf("expected FISH_SPECIAL_SWORD_CRATE capture, got %+v", &capSw)
+	}
+	if fSwReady.TypeName != "fishing.FishingSwordReadyNotify" {
+		t.Fatalf("expected FishingSwordReadyNotify, got %s", fSwReady.TypeName)
+	}
+	if fRaceUpd.TypeName != "fishing.FishingRaceBroadcast" {
+		t.Fatalf("expected FishingRaceBroadcast after capture, got %s", fRaceUpd.TypeName)
+	}
+	var raceUpd fishingpb.FishingRaceBroadcast
+	_ = proto.Unmarshal(fRaceUpd.Payload, &raceUpd)
+	if raceUpd.Race.LeaderSeatIndex != 0 || raceUpd.Race.Scores[0] == 0 {
+		t.Fatalf("expected P1 leading race with >0 points, got %+v", raceUpd.Race)
+	}
+
+	// P1 fires free Guanhai Xianjian super weapon -> receives FishingFireSwordBroadcast -> sends terminal burst -> sweeps fish & updates race!
+	rawSwordFire, _ := codec.EncodeMessage(&fishingpb.FishingFireSwordRequest{AimAngleDeg: 65})
+	_, _ = tcpConn.Write(rawSwordFire)
+	fSwFire, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	if fSwFire.TypeName != "fishing.FishingFireSwordBroadcast" {
+		t.Fatalf("expected FishingFireSwordBroadcast, got %s", fSwFire.TypeName)
+	}
+	var swFireBc fishingpb.FishingFireSwordBroadcast
+	_ = proto.Unmarshal(fSwFire.Payload, &swFireBc)
+	if swFireBc.SwordId == 0 || swFireBc.DurationMs != 5000 {
+		t.Fatalf("unexpected sword fire broadcast: %+v", &swFireBc)
+	}
+
+	// Spawn a guaranteed target fish for burst sweep, then trigger terminal burst
+	_ = sv.Manager().SpawnSpecialFishNow(j1.RoomID, fishingpb.FishSpecialTag_FISH_SPECIAL_NONE)
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	rawBurst, _ := codec.EncodeMessage(&fishingpb.FishingSwordBurstRequest{SwordId: swFireBc.SwordId, BurstX: 120, BurstY: 40})
+	_, _ = tcpConn.Write(rawBurst)
+	fBurst, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	if fBurst.TypeName != "fishing.FishingSwordBurstBroadcast" {
+		t.Fatalf("expected FishingSwordBurstBroadcast, got %s", fBurst.TypeName)
+	}
+	var burstBc fishingpb.FishingSwordBurstBroadcast
+	_ = proto.Unmarshal(fBurst.Payload, &burstBc)
+	if burstBc.TotalRewardCoins <= 0 || len(burstBc.Captures) == 0 {
+		t.Fatalf("expected sword burst to sweep fishes and award coins, got %+v", &burstBc)
+	}
+	// Drain RaceUpdate triggered by burst catches
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	// Settle Fishing Race -> crowns P1 (seat 0) with bonus coins & shards!
+	raceEnd := sv.Manager().FinishRaceNow(j1.RoomID)
+	if raceEnd == nil || !raceEnd.Finished || raceEnd.Race.WinnerPlayerId != 10001 || raceEnd.Race.WinnerBonusCoins <= 0 {
+		t.Fatalf("expected P1 to win 60s fishing race, got %+v", raceEnd)
+	}
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	// 4h. Multiplayer-v3: Spring Fortune Wheel + idempotent Table Red Packet claim by teammate P2!
+	wheelBc := sv.Manager().TriggerWheelNow(j1.RoomID, 0)
+	if wheelBc == nil || wheelBc.WinSliceIndex != 4 || wheelBc.RewardCoins <= 0 || wheelBc.RedPacketId == 0 {
+		t.Fatalf("unexpected fortune wheel broadcast: %+v", wheelBc)
+	}
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	// Teammate P2 claims red packet -> succeeds and broadcasts to both seats!
+	ws.sendProto(t, &fishingpb.FishingRedPacketClaimRequest{RedPacketId: wheelBc.RedPacketId})
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	fRp1 := ws.readFrame(t)
+	var rp1 fishingpb.FishingRedPacketClaimResponse
+	_ = proto.Unmarshal(fRp1.Payload, &rp1)
+	if !rp1.Success || rp1.RewardCoins != wheelBc.RedPacketCoins {
+		t.Fatalf("expected P2 red packet claim to succeed, got %+v", &rp1)
+	}
+	// P2 tries to double-claim same red packet -> rejected cleanly (idempotency)!
+	ws.sendProto(t, &fishingpb.FishingRedPacketClaimRequest{RedPacketId: wheelBc.RedPacketId})
+	fRpDup := ws.readFrame(t)
+	var rpDup fishingpb.FishingRedPacketClaimResponse
+	_ = proto.Unmarshal(fRpDup.Payload, &rpDup)
+	if rpDup.Success {
+		t.Fatalf("expected duplicate red packet claim to be rejected, got %+v", &rpDup)
+	}
+
 	// P1 leaves table -> receives full FishingLeaveTableResponse settlement & persists balance
 	rawLeave, _ := codec.EncodeMessage(&fishingpb.FishingLeaveTableRequest{RoomId: j1.RoomID})
 	_, _ = tcpConn.Write(rawLeave)
 	fLeave, _ := codec.ReadStreamFrame(tcpConn)
 	var leaveResp fishingpb.FishingLeaveTableResponse
 	_ = proto.Unmarshal(fLeave.Payload, &leaveResp)
-	if !leaveResp.Success || leaveResp.ShotsFired != 3 {
+	if !leaveResp.Success || leaveResp.ShotsFired != 4 {
 		t.Fatalf("unexpected leave settlement: %+v", &leaveResp)
 	}
 	persisted, _ := ledger.LoadBalance(context.Background(), 10001)
