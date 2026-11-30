@@ -35,9 +35,15 @@ const (
 	BossAttackIntervalMs   = 9000
 
 	// Playable Classical Daoist Hero portrait indices (0..5 = default Harbor/Dao Child)
-	HeroPortraitGuanYu    = uint32(6) // 三国·关羽：青龙斩王（Boss/大鱼伤害+12%，合击额外+10%）
-	HeroPortraitLuZhishen = uint32(7) // 水浒·鲁智深：禅杖破浪（护持13秒且反震彩金翻倍，灵爆清场+1）
-	HeroPortraitSunWukong = uint32(8) // 西游·孙悟空：大圣神通（紫电连锁+1目标，金鱼王/悬赏额外+2碎片与+15%彩金）
+	HeroPortraitGuanYu     = uint32(6)  // 三国·关羽：青龙斩王（Boss/大鱼伤害+12%，合击额外+10%）
+	HeroPortraitLuZhishen  = uint32(7)  // 水浒·鲁智深：禅杖破浪（护持13秒且反震彩金翻倍，灵爆清场+1）
+	HeroPortraitSunWukong  = uint32(8)  // 西游·孙悟空：大圣神通（紫电连锁+1目标，金鱼王/悬赏额外+2碎片与+15%彩金）
+	HeroPortraitZhugeLiang = uint32(9)  // 三国·诸葛亮：卧龙奇门（技能灵币消耗-25%，冰封持续6.5秒）
+	HeroPortraitZhaoYun    = uint32(10) // 三国·赵云：常山银枪（狂暴持续10秒，狂暴Boss伤害额外+12%）
+	HeroPortraitLinChong   = uint32(11) // 水浒·林冲：风雪枪魂（中大鱼捕获率+10%，仙气蓄力+15%）
+	HeroPortraitWuSong     = uint32(12) // 水浒·武松：伏虎劲力（Boss/高倍鱼收益+12%，护持反震额外+15仙气）
+	HeroPortraitZhuBajie   = uint32(13) // 西游·猪八戒：天蓬招财（常规灵鱼收益+10%，额外+1灵贝）
+	HeroPortraitNeZha      = uint32(14) // 西游·哪吒：风火乾坤（连锁/灵爆收益+15%，灵爆对Boss破甲+35%）
 )
 
 var QuickEmoteTexts = map[string]string{
@@ -672,6 +678,10 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		dmg := bullet.bet * (8 + bullet.powerPct/5)
 		if bullet.fever {
 			dmg = dmg * 13 / 10
+			if seat.portraitIndex == HeroPortraitZhaoYun {
+				// 赵云·常山银枪：狂暴期间对 Boss 伤害额外 +12%
+				dmg = dmg * 112 / 100
+			}
 		}
 		if seat.portraitIndex == HeroPortraitGuanYu {
 			// 关羽·青龙斩王：对海域 Boss 基础伤害 +12%
@@ -705,6 +715,10 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			totalPool := int64(bullet.bet) * int64(fish.species.Multiplier)
 			if coopFocusCount >= 2 {
 				totalPool = totalPool * int64(100+15*(coopFocusCount-1)) / 100
+			}
+			if seat.portraitIndex == HeroPortraitWuSong {
+				// 武松·伏虎劲力：Boss 终结战利品池 +12%
+				totalPool = totalPool * 112 / 100
 			}
 			killerBonus := totalPool * 40 / 100
 			coopPool := totalPool - killerBonus
@@ -770,6 +784,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if seat.portraitIndex == HeroPortraitGuanYu && fish.species.Multiplier >= 30 {
 			prob *= 1.12
 		}
+		if seat.portraitIndex == HeroPortraitLinChong && fish.species.Multiplier >= 15 {
+			prob *= 1.10
+		}
 		if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
 			prob *= 1.0 + 0.10*float64(coopFocusCount-1)
 		}
@@ -781,6 +798,11 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			reward = int64(bullet.bet) * int64(fish.species.Multiplier)
 			if bullet.fever {
 				reward = reward * 125 / 100
+			}
+			if seat.portraitIndex == HeroPortraitWuSong && fish.species.Multiplier >= 25 {
+				reward = reward * 112 / 100
+			} else if seat.portraitIndex == HeroPortraitZhuBajie && fish.species.Multiplier < 25 {
+				reward = reward * 110 / 100
 			}
 			if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
 				reward = reward * int64(100+15*(coopFocusCount-1)) / 100
@@ -824,6 +846,10 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 						if fish.info.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB && other.info.CurHp > 1 {
 							// Bomb shockwave chips Boss armor without stealing last-hit settlement
 							chip := bullet.bet * 15
+							if seat.portraitIndex == HeroPortraitNeZha {
+								// 哪吒·风火乾坤：灵爆对 Boss 破甲伤害 +35%
+								chip = chip * 135 / 100
+							}
 							if chip >= other.info.CurHp {
 								chip = other.info.CurHp - 1
 							}
@@ -839,6 +865,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 						break
 					}
 					subReward := int64(bullet.bet) * int64(other.species.Multiplier)
+					if seat.portraitIndex == HeroPortraitNeZha {
+						subReward = subReward * 115 / 100
+					}
 					reward += subReward
 					seat.totalCaught++
 					if seat.catches == nil {
@@ -868,8 +897,13 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 				seat.shardsGained += sDrop
 			}
 			if fish.species.Multiplier >= 10 {
-				dropShells++
-				seat.shellsGained++
+				sShell := uint32(1)
+				if seat.portraitIndex == HeroPortraitZhuBajie {
+					// 猪八戒·天蓬招财：灵贝掉落额外 +1
+					sShell++
+				}
+				dropShells += sShell
+				seat.shellsGained += sShell
 			}
 			delete(r.fishes, req.FishId)
 		}
@@ -885,11 +919,19 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if seat.portraitIndex < HeroPortraitGuanYu {
 			// 青云道童 / 仙港渔仙·聚气仙缘：仙气蓄力 +20%
 			gainEnergy = gainEnergy * 120 / 100
+		} else if seat.portraitIndex == HeroPortraitLinChong {
+			// 林冲·风雪枪魂：连击蓄气 +15%
+			gainEnergy = gainEnergy * 115 / 100
 		}
 		seat.spiritEnergy += gainEnergy
 		if seat.spiritEnergy >= 100 {
 			seat.spiritEnergy = 0
-			seat.feverUntilMs = nowMs + FeverDurationMs
+			feverDur := uint64(FeverDurationMs)
+			if seat.portraitIndex == HeroPortraitZhaoYun {
+				// 赵云·常山银枪：狂暴持续延长至 10 秒
+				feverDur = 10000
+			}
+			seat.feverUntilMs = nowMs + feverDur
 		}
 
 		// Check Table Bounty Target claim!
@@ -1083,6 +1125,10 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 		r.mu.Unlock()
 		return &fishingpb.FishingErrorNotify{Code: 403, Message: "seat not occupied"}
 	}
+	if cost > 0 && seat.portraitIndex == HeroPortraitZhugeLiang {
+		// 诸葛亮·卧龙奇门：技能灵币消耗 -25%
+		cost = cost * 75 / 100
+	}
 	if seat.coins < cost {
 		r.mu.Unlock()
 		return &fishingpb.FishingErrorNotify{Code: 4002, Message: "灵币不足，无法释放仙法技能"}
@@ -1095,7 +1141,12 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 
 	switch req.Skill {
 	case fishingpb.FishingSkillType_SKILL_ICE:
-		r.frozenUntilMs = nowMs + FreezeDurationMs
+		freezeDur := uint64(FreezeDurationMs)
+		if seat.portraitIndex == HeroPortraitZhugeLiang {
+			// 诸葛亮·卧龙奇门：全桌冰封延长至 6.5 秒
+			freezeDur = 6500
+		}
+		r.frozenUntilMs = nowMs + freezeDur
 	case fishingpb.FishingSkillType_SKILL_GUARD:
 		dur := uint64(GuardDurationMs)
 		if seat.portraitIndex == HeroPortraitLuZhishen {
@@ -1380,10 +1431,19 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 			}
 			sr.coins += counterCoins
 			sr.coinsWon += counterCoins
-			sr.spiritEnergy += 35
+			reboundEnergy := uint32(35)
+			if sr.portraitIndex == HeroPortraitWuSong {
+				// 武松·伏虎劲力：护持反震额外 +15 仙气
+				reboundEnergy += 15
+			}
+			sr.spiritEnergy += reboundEnergy
 			if sr.spiritEnergy >= 100 {
 				sr.spiritEnergy = 0
-				sr.feverUntilMs = nowMs + FeverDurationMs
+				feverDur := uint64(FeverDurationMs)
+				if sr.portraitIndex == HeroPortraitZhaoYun {
+					feverDur = 10000
+				}
+				sr.feverUntilMs = nowMs + feverDur
 			}
 		} else {
 			// Unprotected seat loses up to 25 Spirit Energy (never deducts coins)

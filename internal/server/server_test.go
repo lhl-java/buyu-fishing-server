@@ -185,6 +185,12 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	} else if prof := r["profile"].(map[string]any); uint32(prof["portrait_index"].(float64)) != 8 {
 		t.Fatalf("expected classical hero portrait_index 8 (Sun Wukong), got %v", prof["portrait_index"])
 	}
+	// Verify second-batch hero (index 14 = Ne Zha) also persists cleanly on P2
+	if r := postJSON(t, baseURL+"/api/player/profile", map[string]any{"player_id": 10002, "display_name": "风火哪吒", "portrait_index": 14}); r["code"].(float64) != 0 {
+		t.Fatalf("P2 profile update failed: %+v", r)
+	} else if prof := r["profile"].(map[string]any); uint32(prof["portrait_index"].(float64)) != 14 {
+		t.Fatalf("expected second-batch hero portrait_index 14 (Ne Zha), got %v", prof["portrait_index"])
+	}
 
 	// 2. Two players join same table (P1 TCP, P2 WebSocket) -> verify Emote, Co-op Boss Raid split, Settlement!
 	j1 := joinSeaHTTP(t, baseURL, 10001, "青云道长", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
