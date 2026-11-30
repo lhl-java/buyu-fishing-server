@@ -180,6 +180,11 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	if r := postJSON(t, baseURL+"/api/friends/add", map[string]any{"player_id": 10001, "friend_id": 10002}); r["code"].(float64) != 0 {
 		t.Fatalf("friend add failed: %+v", r)
 	}
+	if r := postJSON(t, baseURL+"/api/player/profile", map[string]any{"player_id": 10001, "display_name": "齐天渔圣", "portrait_index": 8}); r["code"].(float64) != 0 {
+		t.Fatalf("classical hero profile update failed: %+v", r)
+	} else if prof := r["profile"].(map[string]any); uint32(prof["portrait_index"].(float64)) != 8 {
+		t.Fatalf("expected classical hero portrait_index 8 (Sun Wukong), got %v", prof["portrait_index"])
+	}
 
 	// 2. Two players join same table (P1 TCP, P2 WebSocket) -> verify Emote, Co-op Boss Raid split, Settlement!
 	j1 := joinSeaHTTP(t, baseURL, 10001, "青云道长", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)

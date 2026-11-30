@@ -216,7 +216,7 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 	p := &Profile{
 		PlayerID:       playerID,
 		DisplayName:    name,
-		PortraitIndex:  portrait % 6,
+		PortraitIndex:  portrait % 9, // 0..5 classic portraits + 6:关羽, 7:鲁智深, 8:孙悟空
 		Coins:          20000,
 		Jade:           200,
 		Shards:         30,
@@ -432,7 +432,7 @@ func (s *Store) UpdateProfile(playerID uint64, displayName string, portrait uint
 	if displayName != "" {
 		p.DisplayName = displayName
 	}
-	p.PortraitIndex = portrait % 6
+	p.PortraitIndex = portrait % 9
 	s.persistLocked()
 	return cloneProfile(p), nil
 }

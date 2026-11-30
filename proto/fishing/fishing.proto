@@ -309,6 +309,7 @@ message FishingBossAttackBroadcast {
   string attack_title                     = 4;
   repeated BossAttackSeatOutcome outcomes = 5;
   uint64 server_time_ms                   = 6;
+  uint32 warning_ms                       = 7; // >0 = pre-attack telegraph window to activate SKILL_GUARD; 0 = impact
 }
 
 message FishingEmoteRequest {

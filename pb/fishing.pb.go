@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v6.31.1
-// source: fishing/fishing.proto
+// source: fishing.proto
 
 package fishingpb
 
@@ -125,11 +125,11 @@ func (x FishingMsgId) String() string {
 }
 
 func (FishingMsgId) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_fishing_proto_enumTypes[0].Descriptor()
+	return file_fishing_proto_enumTypes[0].Descriptor()
 }
 
 func (FishingMsgId) Type() protoreflect.EnumType {
-	return &file_fishing_fishing_proto_enumTypes[0]
+	return &file_fishing_proto_enumTypes[0]
 }
 
 func (x FishingMsgId) Number() protoreflect.EnumNumber {
@@ -138,7 +138,7 @@ func (x FishingMsgId) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingMsgId.Descriptor instead.
 func (FishingMsgId) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{0}
+	return file_fishing_proto_rawDescGZIP(), []int{0}
 }
 
 type FishSpecialTag int32
@@ -177,11 +177,11 @@ func (x FishSpecialTag) String() string {
 }
 
 func (FishSpecialTag) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_fishing_proto_enumTypes[1].Descriptor()
+	return file_fishing_proto_enumTypes[1].Descriptor()
 }
 
 func (FishSpecialTag) Type() protoreflect.EnumType {
-	return &file_fishing_fishing_proto_enumTypes[1]
+	return &file_fishing_proto_enumTypes[1]
 }
 
 func (x FishSpecialTag) Number() protoreflect.EnumNumber {
@@ -190,7 +190,7 @@ func (x FishSpecialTag) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishSpecialTag.Descriptor instead.
 func (FishSpecialTag) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{1}
+	return file_fishing_proto_rawDescGZIP(), []int{1}
 }
 
 type FishingSeaZone int32
@@ -232,11 +232,11 @@ func (x FishingSeaZone) String() string {
 }
 
 func (FishingSeaZone) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_fishing_proto_enumTypes[2].Descriptor()
+	return file_fishing_proto_enumTypes[2].Descriptor()
 }
 
 func (FishingSeaZone) Type() protoreflect.EnumType {
-	return &file_fishing_fishing_proto_enumTypes[2]
+	return &file_fishing_proto_enumTypes[2]
 }
 
 func (x FishingSeaZone) Number() protoreflect.EnumNumber {
@@ -245,7 +245,7 @@ func (x FishingSeaZone) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingSeaZone.Descriptor instead.
 func (FishingSeaZone) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{2}
+	return file_fishing_proto_rawDescGZIP(), []int{2}
 }
 
 type FishingSkillType int32
@@ -293,11 +293,11 @@ func (x FishingSkillType) String() string {
 }
 
 func (FishingSkillType) Descriptor() protoreflect.EnumDescriptor {
-	return file_fishing_fishing_proto_enumTypes[3].Descriptor()
+	return file_fishing_proto_enumTypes[3].Descriptor()
 }
 
 func (FishingSkillType) Type() protoreflect.EnumType {
-	return &file_fishing_fishing_proto_enumTypes[3]
+	return &file_fishing_proto_enumTypes[3]
 }
 
 func (x FishingSkillType) Number() protoreflect.EnumNumber {
@@ -306,7 +306,7 @@ func (x FishingSkillType) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingSkillType.Descriptor instead.
 func (FishingSkillType) EnumDescriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{3}
+	return file_fishing_proto_rawDescGZIP(), []int{3}
 }
 
 type JoinSeaRequest struct {
@@ -322,7 +322,7 @@ type JoinSeaRequest struct {
 
 func (x *JoinSeaRequest) Reset() {
 	*x = JoinSeaRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[0]
+	mi := &file_fishing_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -334,7 +334,7 @@ func (x *JoinSeaRequest) String() string {
 func (*JoinSeaRequest) ProtoMessage() {}
 
 func (x *JoinSeaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[0]
+	mi := &file_fishing_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -347,7 +347,7 @@ func (x *JoinSeaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinSeaRequest.ProtoReflect.Descriptor instead.
 func (*JoinSeaRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{0}
+	return file_fishing_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *JoinSeaRequest) GetPlayerId() uint64 {
@@ -404,7 +404,7 @@ type JoinSeaResponse struct {
 
 func (x *JoinSeaResponse) Reset() {
 	*x = JoinSeaResponse{}
-	mi := &file_fishing_fishing_proto_msgTypes[1]
+	mi := &file_fishing_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +416,7 @@ func (x *JoinSeaResponse) String() string {
 func (*JoinSeaResponse) ProtoMessage() {}
 
 func (x *JoinSeaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[1]
+	mi := &file_fishing_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +429,7 @@ func (x *JoinSeaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JoinSeaResponse.ProtoReflect.Descriptor instead.
 func (*JoinSeaResponse) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{1}
+	return file_fishing_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *JoinSeaResponse) GetCode() int32 {
@@ -523,7 +523,7 @@ type FishingTokenVerifyRequest struct {
 
 func (x *FishingTokenVerifyRequest) Reset() {
 	*x = FishingTokenVerifyRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[2]
+	mi := &file_fishing_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -535,7 +535,7 @@ func (x *FishingTokenVerifyRequest) String() string {
 func (*FishingTokenVerifyRequest) ProtoMessage() {}
 
 func (x *FishingTokenVerifyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[2]
+	mi := &file_fishing_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -548,7 +548,7 @@ func (x *FishingTokenVerifyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingTokenVerifyRequest.ProtoReflect.Descriptor instead.
 func (*FishingTokenVerifyRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{2}
+	return file_fishing_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *FishingTokenVerifyRequest) GetRoomId() uint64 {
@@ -606,7 +606,7 @@ type FishingTokenVerifyResponse struct {
 
 func (x *FishingTokenVerifyResponse) Reset() {
 	*x = FishingTokenVerifyResponse{}
-	mi := &file_fishing_fishing_proto_msgTypes[3]
+	mi := &file_fishing_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +618,7 @@ func (x *FishingTokenVerifyResponse) String() string {
 func (*FishingTokenVerifyResponse) ProtoMessage() {}
 
 func (x *FishingTokenVerifyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[3]
+	mi := &file_fishing_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +631,7 @@ func (x *FishingTokenVerifyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingTokenVerifyResponse.ProtoReflect.Descriptor instead.
 func (*FishingTokenVerifyResponse) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{3}
+	return file_fishing_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *FishingTokenVerifyResponse) GetSuccess() bool {
@@ -679,7 +679,7 @@ type FishingHeartbeatRequest struct {
 
 func (x *FishingHeartbeatRequest) Reset() {
 	*x = FishingHeartbeatRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[4]
+	mi := &file_fishing_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -691,7 +691,7 @@ func (x *FishingHeartbeatRequest) String() string {
 func (*FishingHeartbeatRequest) ProtoMessage() {}
 
 func (x *FishingHeartbeatRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[4]
+	mi := &file_fishing_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -704,7 +704,7 @@ func (x *FishingHeartbeatRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingHeartbeatRequest.ProtoReflect.Descriptor instead.
 func (*FishingHeartbeatRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{4}
+	return file_fishing_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *FishingHeartbeatRequest) GetSeq() uint32 {
@@ -731,7 +731,7 @@ type FishingHeartbeatResponse struct {
 
 func (x *FishingHeartbeatResponse) Reset() {
 	*x = FishingHeartbeatResponse{}
-	mi := &file_fishing_fishing_proto_msgTypes[5]
+	mi := &file_fishing_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -743,7 +743,7 @@ func (x *FishingHeartbeatResponse) String() string {
 func (*FishingHeartbeatResponse) ProtoMessage() {}
 
 func (x *FishingHeartbeatResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[5]
+	mi := &file_fishing_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -756,7 +756,7 @@ func (x *FishingHeartbeatResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingHeartbeatResponse.ProtoReflect.Descriptor instead.
 func (*FishingHeartbeatResponse) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{5}
+	return file_fishing_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *FishingHeartbeatResponse) GetSeq() uint32 {
@@ -796,7 +796,7 @@ type FishingSeatInfo struct {
 
 func (x *FishingSeatInfo) Reset() {
 	*x = FishingSeatInfo{}
-	mi := &file_fishing_fishing_proto_msgTypes[6]
+	mi := &file_fishing_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -808,7 +808,7 @@ func (x *FishingSeatInfo) String() string {
 func (*FishingSeatInfo) ProtoMessage() {}
 
 func (x *FishingSeatInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[6]
+	mi := &file_fishing_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -821,7 +821,7 @@ func (x *FishingSeatInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingSeatInfo.ProtoReflect.Descriptor instead.
 func (*FishingSeatInfo) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{6}
+	return file_fishing_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *FishingSeatInfo) GetSeatIndex() uint32 {
@@ -955,7 +955,7 @@ type FishEntityInfo struct {
 
 func (x *FishEntityInfo) Reset() {
 	*x = FishEntityInfo{}
-	mi := &file_fishing_fishing_proto_msgTypes[7]
+	mi := &file_fishing_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -967,7 +967,7 @@ func (x *FishEntityInfo) String() string {
 func (*FishEntityInfo) ProtoMessage() {}
 
 func (x *FishEntityInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[7]
+	mi := &file_fishing_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -980,7 +980,7 @@ func (x *FishEntityInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishEntityInfo.ProtoReflect.Descriptor instead.
 func (*FishEntityInfo) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{7}
+	return file_fishing_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *FishEntityInfo) GetFishId() uint64 {
@@ -1126,7 +1126,7 @@ type TableBountyInfo struct {
 
 func (x *TableBountyInfo) Reset() {
 	*x = TableBountyInfo{}
-	mi := &file_fishing_fishing_proto_msgTypes[8]
+	mi := &file_fishing_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1138,7 +1138,7 @@ func (x *TableBountyInfo) String() string {
 func (*TableBountyInfo) ProtoMessage() {}
 
 func (x *TableBountyInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[8]
+	mi := &file_fishing_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1151,7 +1151,7 @@ func (x *TableBountyInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TableBountyInfo.ProtoReflect.Descriptor instead.
 func (*TableBountyInfo) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{8}
+	return file_fishing_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *TableBountyInfo) GetBountyId() uint64 {
@@ -1234,7 +1234,7 @@ type FishingTableSnapshot struct {
 
 func (x *FishingTableSnapshot) Reset() {
 	*x = FishingTableSnapshot{}
-	mi := &file_fishing_fishing_proto_msgTypes[9]
+	mi := &file_fishing_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1246,7 +1246,7 @@ func (x *FishingTableSnapshot) String() string {
 func (*FishingTableSnapshot) ProtoMessage() {}
 
 func (x *FishingTableSnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[9]
+	mi := &file_fishing_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1259,7 +1259,7 @@ func (x *FishingTableSnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingTableSnapshot.ProtoReflect.Descriptor instead.
 func (*FishingTableSnapshot) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{9}
+	return file_fishing_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *FishingTableSnapshot) GetRoomId() uint64 {
@@ -1338,7 +1338,7 @@ type FishingSeatUpdate struct {
 
 func (x *FishingSeatUpdate) Reset() {
 	*x = FishingSeatUpdate{}
-	mi := &file_fishing_fishing_proto_msgTypes[10]
+	mi := &file_fishing_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1350,7 +1350,7 @@ func (x *FishingSeatUpdate) String() string {
 func (*FishingSeatUpdate) ProtoMessage() {}
 
 func (x *FishingSeatUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[10]
+	mi := &file_fishing_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1363,7 +1363,7 @@ func (x *FishingSeatUpdate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingSeatUpdate.ProtoReflect.Descriptor instead.
 func (*FishingSeatUpdate) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{10}
+	return file_fishing_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FishingSeatUpdate) GetRoomId() uint64 {
@@ -1415,7 +1415,7 @@ type FishSpawnBatch struct {
 
 func (x *FishSpawnBatch) Reset() {
 	*x = FishSpawnBatch{}
-	mi := &file_fishing_fishing_proto_msgTypes[11]
+	mi := &file_fishing_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1427,7 +1427,7 @@ func (x *FishSpawnBatch) String() string {
 func (*FishSpawnBatch) ProtoMessage() {}
 
 func (x *FishSpawnBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[11]
+	mi := &file_fishing_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1440,7 +1440,7 @@ func (x *FishSpawnBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishSpawnBatch.ProtoReflect.Descriptor instead.
 func (*FishSpawnBatch) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{11}
+	return file_fishing_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FishSpawnBatch) GetRoomId() uint64 {
@@ -1496,7 +1496,7 @@ type FishingFireRequest struct {
 
 func (x *FishingFireRequest) Reset() {
 	*x = FishingFireRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[12]
+	mi := &file_fishing_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1508,7 +1508,7 @@ func (x *FishingFireRequest) String() string {
 func (*FishingFireRequest) ProtoMessage() {}
 
 func (x *FishingFireRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[12]
+	mi := &file_fishing_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1521,7 +1521,7 @@ func (x *FishingFireRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingFireRequest.ProtoReflect.Descriptor instead.
 func (*FishingFireRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{12}
+	return file_fishing_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FishingFireRequest) GetClientShotSeq() uint32 {
@@ -1564,7 +1564,7 @@ type FishingFireBroadcast struct {
 
 func (x *FishingFireBroadcast) Reset() {
 	*x = FishingFireBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[13]
+	mi := &file_fishing_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1576,7 +1576,7 @@ func (x *FishingFireBroadcast) String() string {
 func (*FishingFireBroadcast) ProtoMessage() {}
 
 func (x *FishingFireBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[13]
+	mi := &file_fishing_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1589,7 +1589,7 @@ func (x *FishingFireBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingFireBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingFireBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{13}
+	return file_fishing_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FishingFireBroadcast) GetRoomId() uint64 {
@@ -1679,7 +1679,7 @@ type FishingHitRequest struct {
 
 func (x *FishingHitRequest) Reset() {
 	*x = FishingHitRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[14]
+	mi := &file_fishing_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +1691,7 @@ func (x *FishingHitRequest) String() string {
 func (*FishingHitRequest) ProtoMessage() {}
 
 func (x *FishingHitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[14]
+	mi := &file_fishing_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +1704,7 @@ func (x *FishingHitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingHitRequest.ProtoReflect.Descriptor instead.
 func (*FishingHitRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{14}
+	return file_fishing_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *FishingHitRequest) GetBulletId() uint64 {
@@ -1750,7 +1750,7 @@ type FishingCaptureBroadcast struct {
 
 func (x *FishingCaptureBroadcast) Reset() {
 	*x = FishingCaptureBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[15]
+	mi := &file_fishing_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1762,7 +1762,7 @@ func (x *FishingCaptureBroadcast) String() string {
 func (*FishingCaptureBroadcast) ProtoMessage() {}
 
 func (x *FishingCaptureBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[15]
+	mi := &file_fishing_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1775,7 +1775,7 @@ func (x *FishingCaptureBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingCaptureBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingCaptureBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{15}
+	return file_fishing_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *FishingCaptureBroadcast) GetRoomId() uint64 {
@@ -1940,7 +1940,7 @@ type BossContributionEntry struct {
 
 func (x *BossContributionEntry) Reset() {
 	*x = BossContributionEntry{}
-	mi := &file_fishing_fishing_proto_msgTypes[16]
+	mi := &file_fishing_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1952,7 +1952,7 @@ func (x *BossContributionEntry) String() string {
 func (*BossContributionEntry) ProtoMessage() {}
 
 func (x *BossContributionEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[16]
+	mi := &file_fishing_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1965,7 +1965,7 @@ func (x *BossContributionEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossContributionEntry.ProtoReflect.Descriptor instead.
 func (*BossContributionEntry) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{16}
+	return file_fishing_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *BossContributionEntry) GetSeatIndex() uint32 {
@@ -2031,7 +2031,7 @@ type FishingBossSettleBroadcast struct {
 
 func (x *FishingBossSettleBroadcast) Reset() {
 	*x = FishingBossSettleBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[17]
+	mi := &file_fishing_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2043,7 +2043,7 @@ func (x *FishingBossSettleBroadcast) String() string {
 func (*FishingBossSettleBroadcast) ProtoMessage() {}
 
 func (x *FishingBossSettleBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[17]
+	mi := &file_fishing_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2056,7 +2056,7 @@ func (x *FishingBossSettleBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingBossSettleBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingBossSettleBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{17}
+	return file_fishing_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *FishingBossSettleBroadcast) GetRoomId() uint64 {
@@ -2111,7 +2111,7 @@ type FishingSwitchCannonRequest struct {
 
 func (x *FishingSwitchCannonRequest) Reset() {
 	*x = FishingSwitchCannonRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[18]
+	mi := &file_fishing_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2123,7 +2123,7 @@ func (x *FishingSwitchCannonRequest) String() string {
 func (*FishingSwitchCannonRequest) ProtoMessage() {}
 
 func (x *FishingSwitchCannonRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[18]
+	mi := &file_fishing_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2136,7 +2136,7 @@ func (x *FishingSwitchCannonRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingSwitchCannonRequest.ProtoReflect.Descriptor instead.
 func (*FishingSwitchCannonRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{18}
+	return file_fishing_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *FishingSwitchCannonRequest) GetCannonId() uint32 {
@@ -2165,7 +2165,7 @@ type FishingCastSkillRequest struct {
 
 func (x *FishingCastSkillRequest) Reset() {
 	*x = FishingCastSkillRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[19]
+	mi := &file_fishing_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2177,7 @@ func (x *FishingCastSkillRequest) String() string {
 func (*FishingCastSkillRequest) ProtoMessage() {}
 
 func (x *FishingCastSkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[19]
+	mi := &file_fishing_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2190,7 @@ func (x *FishingCastSkillRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingCastSkillRequest.ProtoReflect.Descriptor instead.
 func (*FishingCastSkillRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{19}
+	return file_fishing_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *FishingCastSkillRequest) GetSkill() FishingSkillType {
@@ -2242,7 +2242,7 @@ type FishingSkillBroadcast struct {
 
 func (x *FishingSkillBroadcast) Reset() {
 	*x = FishingSkillBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[20]
+	mi := &file_fishing_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2254,7 +2254,7 @@ func (x *FishingSkillBroadcast) String() string {
 func (*FishingSkillBroadcast) ProtoMessage() {}
 
 func (x *FishingSkillBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[20]
+	mi := &file_fishing_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2267,7 +2267,7 @@ func (x *FishingSkillBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingSkillBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingSkillBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{20}
+	return file_fishing_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *FishingSkillBroadcast) GetRoomId() uint64 {
@@ -2376,7 +2376,7 @@ type BossAttackSeatOutcome struct {
 
 func (x *BossAttackSeatOutcome) Reset() {
 	*x = BossAttackSeatOutcome{}
-	mi := &file_fishing_fishing_proto_msgTypes[21]
+	mi := &file_fishing_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2388,7 +2388,7 @@ func (x *BossAttackSeatOutcome) String() string {
 func (*BossAttackSeatOutcome) ProtoMessage() {}
 
 func (x *BossAttackSeatOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[21]
+	mi := &file_fishing_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2401,7 +2401,7 @@ func (x *BossAttackSeatOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BossAttackSeatOutcome.ProtoReflect.Descriptor instead.
 func (*BossAttackSeatOutcome) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{21}
+	return file_fishing_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *BossAttackSeatOutcome) GetSeatIndex() uint32 {
@@ -2461,13 +2461,14 @@ type FishingBossAttackBroadcast struct {
 	AttackTitle   string                   `protobuf:"bytes,4,opt,name=attack_title,json=attackTitle,proto3" json:"attack_title,omitempty"`
 	Outcomes      []*BossAttackSeatOutcome `protobuf:"bytes,5,rep,name=outcomes,proto3" json:"outcomes,omitempty"`
 	ServerTimeMs  uint64                   `protobuf:"varint,6,opt,name=server_time_ms,json=serverTimeMs,proto3" json:"server_time_ms,omitempty"`
+	WarningMs     uint32                   `protobuf:"varint,7,opt,name=warning_ms,json=warningMs,proto3" json:"warning_ms,omitempty"` // >0 = pre-attack telegraph window to activate SKILL_GUARD; 0 = impact
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FishingBossAttackBroadcast) Reset() {
 	*x = FishingBossAttackBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[22]
+	mi := &file_fishing_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2479,7 +2480,7 @@ func (x *FishingBossAttackBroadcast) String() string {
 func (*FishingBossAttackBroadcast) ProtoMessage() {}
 
 func (x *FishingBossAttackBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[22]
+	mi := &file_fishing_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2492,7 +2493,7 @@ func (x *FishingBossAttackBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingBossAttackBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingBossAttackBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{22}
+	return file_fishing_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *FishingBossAttackBroadcast) GetRoomId() uint64 {
@@ -2537,6 +2538,13 @@ func (x *FishingBossAttackBroadcast) GetServerTimeMs() uint64 {
 	return 0
 }
 
+func (x *FishingBossAttackBroadcast) GetWarningMs() uint32 {
+	if x != nil {
+		return x.WarningMs
+	}
+	return 0
+}
+
 type FishingEmoteRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	EmoteId       string                 `protobuf:"bytes,1,opt,name=emote_id,json=emoteId,proto3" json:"emote_id,omitempty"` // e.g. "focus-boss", "nice", "haha", "thanks", "hold-on", "ice-now"
@@ -2546,7 +2554,7 @@ type FishingEmoteRequest struct {
 
 func (x *FishingEmoteRequest) Reset() {
 	*x = FishingEmoteRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[23]
+	mi := &file_fishing_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2558,7 +2566,7 @@ func (x *FishingEmoteRequest) String() string {
 func (*FishingEmoteRequest) ProtoMessage() {}
 
 func (x *FishingEmoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[23]
+	mi := &file_fishing_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2571,7 +2579,7 @@ func (x *FishingEmoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingEmoteRequest.ProtoReflect.Descriptor instead.
 func (*FishingEmoteRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{23}
+	return file_fishing_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *FishingEmoteRequest) GetEmoteId() string {
@@ -2596,7 +2604,7 @@ type FishingEmoteBroadcast struct {
 
 func (x *FishingEmoteBroadcast) Reset() {
 	*x = FishingEmoteBroadcast{}
-	mi := &file_fishing_fishing_proto_msgTypes[24]
+	mi := &file_fishing_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2608,7 +2616,7 @@ func (x *FishingEmoteBroadcast) String() string {
 func (*FishingEmoteBroadcast) ProtoMessage() {}
 
 func (x *FishingEmoteBroadcast) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[24]
+	mi := &file_fishing_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2621,7 +2629,7 @@ func (x *FishingEmoteBroadcast) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingEmoteBroadcast.ProtoReflect.Descriptor instead.
 func (*FishingEmoteBroadcast) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{24}
+	return file_fishing_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *FishingEmoteBroadcast) GetRoomId() uint64 {
@@ -2684,7 +2692,7 @@ type FishingBountyNotify struct {
 
 func (x *FishingBountyNotify) Reset() {
 	*x = FishingBountyNotify{}
-	mi := &file_fishing_fishing_proto_msgTypes[25]
+	mi := &file_fishing_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2696,7 +2704,7 @@ func (x *FishingBountyNotify) String() string {
 func (*FishingBountyNotify) ProtoMessage() {}
 
 func (x *FishingBountyNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[25]
+	mi := &file_fishing_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2709,7 +2717,7 @@ func (x *FishingBountyNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingBountyNotify.ProtoReflect.Descriptor instead.
 func (*FishingBountyNotify) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{25}
+	return file_fishing_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *FishingBountyNotify) GetRoomId() uint64 {
@@ -2742,7 +2750,7 @@ type FishingLeaveTableRequest struct {
 
 func (x *FishingLeaveTableRequest) Reset() {
 	*x = FishingLeaveTableRequest{}
-	mi := &file_fishing_fishing_proto_msgTypes[26]
+	mi := &file_fishing_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2754,7 +2762,7 @@ func (x *FishingLeaveTableRequest) String() string {
 func (*FishingLeaveTableRequest) ProtoMessage() {}
 
 func (x *FishingLeaveTableRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[26]
+	mi := &file_fishing_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2767,7 +2775,7 @@ func (x *FishingLeaveTableRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingLeaveTableRequest.ProtoReflect.Descriptor instead.
 func (*FishingLeaveTableRequest) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{26}
+	return file_fishing_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *FishingLeaveTableRequest) GetRoomId() uint64 {
@@ -2789,7 +2797,7 @@ type CaughtSpeciesCount struct {
 
 func (x *CaughtSpeciesCount) Reset() {
 	*x = CaughtSpeciesCount{}
-	mi := &file_fishing_fishing_proto_msgTypes[27]
+	mi := &file_fishing_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2801,7 +2809,7 @@ func (x *CaughtSpeciesCount) String() string {
 func (*CaughtSpeciesCount) ProtoMessage() {}
 
 func (x *CaughtSpeciesCount) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[27]
+	mi := &file_fishing_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2814,7 +2822,7 @@ func (x *CaughtSpeciesCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaughtSpeciesCount.ProtoReflect.Descriptor instead.
 func (*CaughtSpeciesCount) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{27}
+	return file_fishing_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CaughtSpeciesCount) GetSpeciesIndex() uint32 {
@@ -2862,7 +2870,7 @@ type FishingLeaveTableResponse struct {
 
 func (x *FishingLeaveTableResponse) Reset() {
 	*x = FishingLeaveTableResponse{}
-	mi := &file_fishing_fishing_proto_msgTypes[28]
+	mi := &file_fishing_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2874,7 +2882,7 @@ func (x *FishingLeaveTableResponse) String() string {
 func (*FishingLeaveTableResponse) ProtoMessage() {}
 
 func (x *FishingLeaveTableResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[28]
+	mi := &file_fishing_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2887,7 +2895,7 @@ func (x *FishingLeaveTableResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingLeaveTableResponse.ProtoReflect.Descriptor instead.
 func (*FishingLeaveTableResponse) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{28}
+	return file_fishing_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *FishingLeaveTableResponse) GetSuccess() bool {
@@ -2963,7 +2971,7 @@ type FishingErrorNotify struct {
 
 func (x *FishingErrorNotify) Reset() {
 	*x = FishingErrorNotify{}
-	mi := &file_fishing_fishing_proto_msgTypes[29]
+	mi := &file_fishing_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2975,7 +2983,7 @@ func (x *FishingErrorNotify) String() string {
 func (*FishingErrorNotify) ProtoMessage() {}
 
 func (x *FishingErrorNotify) ProtoReflect() protoreflect.Message {
-	mi := &file_fishing_fishing_proto_msgTypes[29]
+	mi := &file_fishing_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2988,7 +2996,7 @@ func (x *FishingErrorNotify) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FishingErrorNotify.ProtoReflect.Descriptor instead.
 func (*FishingErrorNotify) Descriptor() ([]byte, []int) {
-	return file_fishing_fishing_proto_rawDescGZIP(), []int{29}
+	return file_fishing_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FishingErrorNotify) GetCode() int32 {
@@ -3005,11 +3013,11 @@ func (x *FishingErrorNotify) GetMessage() string {
 	return ""
 }
 
-var File_fishing_fishing_proto protoreflect.FileDescriptor
+var File_fishing_proto protoreflect.FileDescriptor
 
-const file_fishing_fishing_proto_rawDesc = "" +
+const file_fishing_proto_rawDesc = "" +
 	"\n" +
-	"\x15fishing/fishing.proto\x12\afishing\"\xd7\x01\n" +
+	"\rfishing.proto\x12\afishing\"\xd7\x01\n" +
 	"\x0eJoinSeaRequest\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\x04R\bplayerId\x12!\n" +
 	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12%\n" +
@@ -3231,14 +3239,16 @@ const file_fishing_fishing_proto_rawDesc = "" +
 	"\rcounter_coins\x18\x04 \x01(\x03R\fcounterCoins\x12*\n" +
 	"\x11new_spirit_energy\x18\x05 \x01(\rR\x0fnewSpiritEnergy\x12$\n" +
 	"\x0efever_until_ms\x18\x06 \x01(\x04R\ffeverUntilMs\x12!\n" +
-	"\fplayer_coins\x18\a \x01(\x03R\vplayerCoins\"\xf7\x01\n" +
+	"\fplayer_coins\x18\a \x01(\x03R\vplayerCoins\"\x96\x02\n" +
 	"\x1aFishingBossAttackBroadcast\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x17\n" +
 	"\afish_id\x18\x02 \x01(\x04R\x06fishId\x12\"\n" +
 	"\rboss_actor_id\x18\x03 \x01(\tR\vbossActorId\x12!\n" +
 	"\fattack_title\x18\x04 \x01(\tR\vattackTitle\x12:\n" +
 	"\boutcomes\x18\x05 \x03(\v2\x1e.fishing.BossAttackSeatOutcomeR\boutcomes\x12$\n" +
-	"\x0eserver_time_ms\x18\x06 \x01(\x04R\fserverTimeMs\"0\n" +
+	"\x0eserver_time_ms\x18\x06 \x01(\x04R\fserverTimeMs\x12\x1d\n" +
+	"\n" +
+	"warning_ms\x18\a \x01(\rR\twarningMs\"0\n" +
 	"\x13FishingEmoteRequest\x12\x19\n" +
 	"\bemote_id\x18\x01 \x01(\tR\aemoteId\"\xe4\x01\n" +
 	"\x15FishingEmoteBroadcast\x12\x17\n" +
@@ -3326,20 +3336,20 @@ const file_fishing_fishing_proto_rawDesc = "" +
 	"\vSKILL_SURGE\x10\x06B6Z\x19buyu_fishing/pb;fishingpb\xaa\x02\x18BuyuClient.Proto.Fishingb\x06proto3"
 
 var (
-	file_fishing_fishing_proto_rawDescOnce sync.Once
-	file_fishing_fishing_proto_rawDescData []byte
+	file_fishing_proto_rawDescOnce sync.Once
+	file_fishing_proto_rawDescData []byte
 )
 
-func file_fishing_fishing_proto_rawDescGZIP() []byte {
-	file_fishing_fishing_proto_rawDescOnce.Do(func() {
-		file_fishing_fishing_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_fishing_fishing_proto_rawDesc), len(file_fishing_fishing_proto_rawDesc)))
+func file_fishing_proto_rawDescGZIP() []byte {
+	file_fishing_proto_rawDescOnce.Do(func() {
+		file_fishing_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_fishing_proto_rawDesc), len(file_fishing_proto_rawDesc)))
 	})
-	return file_fishing_fishing_proto_rawDescData
+	return file_fishing_proto_rawDescData
 }
 
-var file_fishing_fishing_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_fishing_fishing_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
-var file_fishing_fishing_proto_goTypes = []any{
+var file_fishing_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_fishing_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
+var file_fishing_proto_goTypes = []any{
 	(FishingMsgId)(0),                  // 0: fishing.FishingMsgId
 	(FishSpecialTag)(0),                // 1: fishing.FishSpecialTag
 	(FishingSeaZone)(0),                // 2: fishing.FishingSeaZone
@@ -3375,7 +3385,7 @@ var file_fishing_fishing_proto_goTypes = []any{
 	(*FishingLeaveTableResponse)(nil),  // 32: fishing.FishingLeaveTableResponse
 	(*FishingErrorNotify)(nil),         // 33: fishing.FishingErrorNotify
 }
-var file_fishing_fishing_proto_depIdxs = []int32{
+var file_fishing_proto_depIdxs = []int32{
 	2,  // 0: fishing.JoinSeaRequest.sea_zone:type_name -> fishing.FishingSeaZone
 	2,  // 1: fishing.JoinSeaResponse.sea_zone:type_name -> fishing.FishingSeaZone
 	13, // 2: fishing.FishingTokenVerifyResponse.snapshot:type_name -> fishing.FishingTableSnapshot
@@ -3401,27 +3411,27 @@ var file_fishing_fishing_proto_depIdxs = []int32{
 	0,  // [0:18] is the sub-list for field type_name
 }
 
-func init() { file_fishing_fishing_proto_init() }
-func file_fishing_fishing_proto_init() {
-	if File_fishing_fishing_proto != nil {
+func init() { file_fishing_proto_init() }
+func file_fishing_proto_init() {
+	if File_fishing_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fishing_fishing_proto_rawDesc), len(file_fishing_fishing_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_fishing_proto_rawDesc), len(file_fishing_proto_rawDesc)),
 			NumEnums:      4,
 			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_fishing_fishing_proto_goTypes,
-		DependencyIndexes: file_fishing_fishing_proto_depIdxs,
-		EnumInfos:         file_fishing_fishing_proto_enumTypes,
-		MessageInfos:      file_fishing_fishing_proto_msgTypes,
+		GoTypes:           file_fishing_proto_goTypes,
+		DependencyIndexes: file_fishing_proto_depIdxs,
+		EnumInfos:         file_fishing_proto_enumTypes,
+		MessageInfos:      file_fishing_proto_msgTypes,
 	}.Build()
-	File_fishing_fishing_proto = out.File
-	file_fishing_fishing_proto_goTypes = nil
-	file_fishing_fishing_proto_depIdxs = nil
+	File_fishing_proto = out.File
+	file_fishing_proto_goTypes = nil
+	file_fishing_proto_depIdxs = nil
 }

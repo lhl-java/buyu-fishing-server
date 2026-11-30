@@ -105,12 +105,13 @@ type bulletRecord struct {
 }
 
 type fishRecord struct {
-	info          *fishingpb.FishEntityInfo
-	species       FishSpecies
-	expiresAt     time.Time
-	bossDamages   map[uint64]uint32 // playerID -> cumulative damage on Boss
-	recentHitters map[uint64]uint64 // playerID -> last hit timestamp ms (for Co-op Focus Combo)
-	nextAttackMs  uint64            // next Boss enraged tidal counter-attack timestamp
+	info            *fishingpb.FishEntityInfo
+	species         FishSpecies
+	expiresAt       time.Time
+	bossDamages     map[uint64]uint32 // playerID -> cumulative damage on Boss
+	recentHitters   map[uint64]uint64 // playerID -> last hit timestamp ms (for Co-op Focus Combo)
+	nextAttackMs    uint64            // next Boss enraged tidal counter-attack impact timestamp
+	attackWarnSent  bool              // whether 2.5s pre-attack warning telegraph was broadcast for this cycle
 }
 
 type Room struct {
@@ -1185,13 +1186,19 @@ func (m *Manager) tickAllRooms() {
 		var bountyNotify *fishingpb.FishingBountyNotify
 		var bossAttack *fishingpb.FishingBossAttackBroadcast
 
-		// Trigger Boss Enrage Tidal Counter-Attack every BossAttackIntervalMs when unfrozen
+		// Trigger Boss Enrage 2.5s Telegraph Warning + Tidal Counter-Attack every BossAttackIntervalMs when unfrozen
 		if nowMs >= r.frozenUntilMs {
 			for _, f := range r.fishes {
 				if f.species.IsBoss && f.info.CurHp > 0 && f.info.CurHp*2 <= f.info.MaxHp {
 					if f.nextAttackMs == 0 {
-						f.nextAttackMs = nowMs + 4500
+						f.nextAttackMs = nowMs + 5000
+						f.attackWarnSent = false
+					} else if !f.attackWarnSent && nowMs+2600 >= f.nextAttackMs && nowMs < f.nextAttackMs {
+						f.attackWarnSent = true
+						bossAttack = r.buildBossAttackWarningLocked(f, nowMs)
+						break
 					} else if nowMs >= f.nextAttackMs {
+						f.attackWarnSent = false
 						bossAttack = r.executeBossAttackLocked(f, nowMs)
 						break
 					}
@@ -1277,15 +1284,36 @@ func (r *Room) hasBossLocked() bool {
 	return false
 }
 
+func bossAttackTitleForActor(actorID string) string {
+	switch actorID {
+	case "34-jinlongli":
+		return "金鲤翻浪"
+	case "36-xuanjing":
+		return "玄渊震汐"
+	default:
+		return "龙威海啸"
+	}
+}
+
+func (r *Room) buildBossAttackWarningLocked(boss *fishRecord, nowMs uint64) *fishingpb.FishingBossAttackBroadcast {
+	rem := uint32(2500)
+	if boss.nextAttackMs > nowMs {
+		rem = uint32(boss.nextAttackMs - nowMs)
+	}
+	return &fishingpb.FishingBossAttackBroadcast{
+		RoomId:       r.id,
+		FishId:       boss.info.FishId,
+		BossActorId:  boss.species.ActorID,
+		AttackTitle:  bossAttackTitleForActor(boss.species.ActorID),
+		ServerTimeMs: nowMs,
+		WarningMs:    rem,
+	}
+}
+
 func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingpb.FishingBossAttackBroadcast {
 	boss.nextAttackMs = nowMs + BossAttackIntervalMs
-	attackTitle := "龙威海啸"
-	switch boss.species.ActorID {
-	case "34-jinlongli":
-		attackTitle = "金鲤翻浪"
-	case "36-xuanjing":
-		attackTitle = "玄渊震汐"
-	}
+	boss.attackWarnSent = false
+	attackTitle := bossAttackTitleForActor(boss.species.ActorID)
 
 	out := &fishingpb.FishingBossAttackBroadcast{
 		RoomId:       r.id,
