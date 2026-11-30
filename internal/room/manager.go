@@ -33,6 +33,11 @@ const (
 	MinFeverFireIntervalMs = 45
 	CoopFocusWindowMs      = 2500
 	BossAttackIntervalMs   = 9000
+
+	// Playable Classical Daoist Hero portrait indices (0..5 = default Harbor/Dao Child)
+	HeroPortraitGuanYu    = uint32(6) // 三国·关羽：青龙斩王（Boss/大鱼伤害+12%，合击额外+10%）
+	HeroPortraitLuZhishen = uint32(7) // 水浒·鲁智深：禅杖破浪（护持13秒且反震彩金翻倍，灵爆清场+1）
+	HeroPortraitSunWukong = uint32(8) // 西游·孙悟空：大圣神通（紫电连锁+1目标，金鱼王/悬赏额外+2碎片与+15%彩金）
 )
 
 var QuickEmoteTexts = map[string]string{
@@ -668,9 +673,16 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if bullet.fever {
 			dmg = dmg * 13 / 10
 		}
+		if seat.portraitIndex == HeroPortraitGuanYu {
+			// 关羽·青龙斩王：对海域 Boss 基础伤害 +12%
+			dmg = dmg * 112 / 100
+		}
 		if coopFocusCount >= 2 {
-			// 2-player focus +15%, 3-player +30%, 4-player +45%
+			// 2-player focus +15%, 3-player +30%, 4-player +45% (Guan Yu adds +10% extra co-op Boss burst)
 			bonusPct := 100 + 15*(coopFocusCount-1)
+			if seat.portraitIndex == HeroPortraitGuanYu {
+				bonusPct += 10
+			}
 			dmg = dmg * bonusPct / 100
 		}
 		if fish.bossDamages == nil {
@@ -755,6 +767,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if bullet.fever {
 			prob *= 1.15
 		}
+		if seat.portraitIndex == HeroPortraitGuanYu && fish.species.Multiplier >= 30 {
+			prob *= 1.12
+		}
 		if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
 			prob *= 1.0 + 0.10*float64(coopFocusCount-1)
 		}
@@ -776,15 +791,29 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			case fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY:
 				triggeredSpecial = fish.info.SpecialTag
 				reward *= 2
-				dropShards += 3
+				extraShards := uint32(3)
+				if seat.portraitIndex == HeroPortraitSunWukong {
+					// 孙悟空·大圣神通：招财金鱼王额外 +15% 彩金与 +2 灵玉碎片
+					reward = reward * 115 / 100
+					extraShards += 2
+				}
+				dropShards += extraShards
 				dropShells += 2
-				seat.shardsGained += 3
+				seat.shardsGained += extraShards
 				seat.shellsGained += 2
 			case fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING, fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB:
 				triggeredSpecial = fish.info.SpecialTag
 				maxSweep := 3
+				if fish.info.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING && seat.portraitIndex == HeroPortraitSunWukong {
+					// 孙悟空·大圣神通：紫电连锁额外多电击 1 条鱼
+					maxSweep = 4
+				}
 				if fish.info.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB {
 					maxSweep = 4
+					if seat.portraitIndex == HeroPortraitLuZhishen {
+						// 鲁智深·禅杖破浪：灵爆震海清场上限 +1 条
+						maxSweep = 5
+					}
 				}
 				swept := 0
 				for otherID, other := range r.fishes {
@@ -853,6 +882,10 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if fish.species.IsBoss || fish.species.Multiplier >= 20 {
 			gainEnergy = 40
 		}
+		if seat.portraitIndex < HeroPortraitGuanYu {
+			// 青云道童 / 仙港渔仙·聚气仙缘：仙气蓄力 +20%
+			gainEnergy = gainEnergy * 120 / 100
+		}
 		seat.spiritEnergy += gainEnergy
 		if seat.spiritEnergy >= 100 {
 			seat.spiritEnergy = 0
@@ -863,9 +896,13 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if r.activeBounty != nil && r.activeBounty.WinnerPlayerId == 0 && r.activeBounty.TargetSpeciesIdx == fish.species.Index {
 			r.activeBounty.WinnerPlayerId = seat.playerID
 			r.activeBounty.WinnerName = seat.displayName
-			dropShards += r.activeBounty.RewardShards
+			bShards := r.activeBounty.RewardShards
+			if seat.portraitIndex == HeroPortraitSunWukong {
+				bShards += 2
+			}
+			dropShards += bShards
 			dropShells += r.activeBounty.RewardShells
-			seat.shardsGained += r.activeBounty.RewardShards
+			seat.shardsGained += bShards
 			seat.shellsGained += r.activeBounty.RewardShells
 			bountyClaimed = true
 			bountyNotify = &fishingpb.FishingBountyNotify{
@@ -1060,7 +1097,12 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	case fishingpb.FishingSkillType_SKILL_ICE:
 		r.frozenUntilMs = nowMs + FreezeDurationMs
 	case fishingpb.FishingSkillType_SKILL_GUARD:
-		seat.guardUntilMs = nowMs + GuardDurationMs
+		dur := uint64(GuardDurationMs)
+		if seat.portraitIndex == HeroPortraitLuZhishen {
+			// 鲁智深·禅杖破浪：护持灵盾持续延长至 13 秒
+			dur = 13000
+		}
+		seat.guardUntilMs = nowMs + dur
 	case fishingpb.FishingSkillType_SKILL_TRACK:
 		seat.lockedFishID = req.TargetFishId
 	case fishingpb.FishingSkillType_SKILL_GATHER:
@@ -1332,6 +1374,10 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 		if guarded {
 			// Guard shield counters the Boss shockwave: +35 Spirit Energy (can ignite Fever!) + counter bonus coins!
 			counterCoins = int64(sr.cannonBet) * 15
+			if sr.portraitIndex == HeroPortraitLuZhishen {
+				// 鲁智深·禅杖破浪：灵盾反震彩金翻倍！
+				counterCoins *= 2
+			}
 			sr.coins += counterCoins
 			sr.coinsWon += counterCoins
 			sr.spiritEnergy += 35

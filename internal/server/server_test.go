@@ -339,13 +339,36 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 		t.Fatalf("expected Chain Lightning capture sweeping secondary fish, got special=%v chains=%v", capChain.TriggeredSpecial, capChain.ChainFishIds)
 	}
 
+	// 4f. P1 (equipped Sun Wukong, portrait_index=8) captures Golden Lucky fish -> verify +5 shards passive!
+	goldFish := sv.Manager().SpawnSpecialFishNow(j1.RoomID, fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY)
+	_, _ = codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+
+	time.Sleep(90 * time.Millisecond)
+	rawFireGold, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 3, AimAngleDeg: 90, TargetFishId: goldFish.FishId})
+	_, _ = tcpConn.Write(rawFireGold)
+	fFireGold, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var fbGold fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(fFireGold.Payload, &fbGold)
+
+	rawHitGold, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fbGold.BulletId, FishId: goldFish.FishId})
+	_, _ = tcpConn.Write(rawHitGold)
+	fCapGold, _ := codec.ReadStreamFrame(tcpConn)
+	_ = ws.readFrame(t)
+	var capGold fishingpb.FishingCaptureBroadcast
+	_ = proto.Unmarshal(fCapGold.Payload, &capGold)
+	if !capGold.Captured || capGold.TriggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY || capGold.DropShards < 5 {
+		t.Fatalf("expected Sun Wukong Golden Lucky passive (>=5 shards), got special=%v shards=%d", capGold.TriggeredSpecial, capGold.DropShards)
+	}
+
 	// P1 leaves table -> receives full FishingLeaveTableResponse settlement & persists balance
 	rawLeave, _ := codec.EncodeMessage(&fishingpb.FishingLeaveTableRequest{RoomId: j1.RoomID})
 	_, _ = tcpConn.Write(rawLeave)
 	fLeave, _ := codec.ReadStreamFrame(tcpConn)
 	var leaveResp fishingpb.FishingLeaveTableResponse
 	_ = proto.Unmarshal(fLeave.Payload, &leaveResp)
-	if !leaveResp.Success || leaveResp.ShotsFired != 2 {
+	if !leaveResp.Success || leaveResp.ShotsFired != 3 {
 		t.Fatalf("unexpected leave settlement: %+v", &leaveResp)
 	}
 	persisted, _ := ledger.LoadBalance(context.Background(), 10001)
