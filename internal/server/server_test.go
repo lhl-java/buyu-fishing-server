@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -519,5 +521,167 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	defer rankResp.Body.Close()
 	if rankResp.StatusCode != 200 {
 		t.Fatalf("ranking HTTP %d", rankResp.StatusCode)
+	}
+}
+
+func TestXuanmingHTTPBridgeAndTicketReissue(t *testing.T) {
+	const apiKey = "test-internal-platform-key"
+	var mu sync.Mutex
+	balances := map[uint64]int64{20001: 88888}
+	settledKeys := map[string]int64{}
+	settleCalls := 0
+
+	// Mock external xuanming-server-mmo platform ledger service
+	mockPlatform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Internal-Key") != apiKey {
+			http.Error(w, "forbidden", http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/internal/fishing/balance":
+			var pid uint64
+			_, _ = fmt.Sscanf(r.URL.Query().Get("player_id"), "%d", &pid)
+			mu.Lock()
+			bal := balances[pid]
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"coins": bal})
+		case "/internal/fishing/settle":
+			var commit platform.SettlementCommit
+			if err := json.NewDecoder(r.Body).Decode(&commit); err != nil {
+				http.Error(w, "bad json", http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			if prev, dup := settledKeys[commit.IdempotencyKey]; dup {
+				mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{"final_coins": prev})
+				return
+			}
+			settleCalls++
+			balances[commit.PlayerID] = commit.FinalCoins
+			settledKeys[commit.IdempotencyKey] = commit.FinalCoins
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"final_coins": commit.FinalCoins})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockPlatform.Close()
+
+	bridge := platform.NewXuanmingHTTPBridge(mockPlatform.URL, apiKey)
+	sv := server.New(server.Config{
+		HTTPAddr:    "127.0.0.1:0",
+		TCPAddr:     "127.0.0.1:0",
+		WSAddr:      "127.0.0.1:0",
+		PublicHost:  "127.0.0.1",
+		InternalKey: apiKey,
+		Platform:    bridge,
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Platform-triggered room creation requires valid X-Internal-Key
+	badReq, _ := http.NewRequest(http.MethodPost, baseURL+"/internal/fishing/create-or-join", bytes.NewReader([]byte(`{"player_id":20001,"sea_zone":1}`)))
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil || badResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without internal key, got err=%v status=%v", err, badResp)
+	}
+	_ = badResp.Body.Close()
+
+	goodReq, _ := http.NewRequest(http.MethodPost, baseURL+"/internal/fishing/create-or-join", bytes.NewReader([]byte(`{"player_id":20001,"display_name":"跨服道友","sea_zone":1}`)))
+	goodReq.Header.Set("Content-Type", "application/json")
+	goodReq.Header.Set("X-Internal-Key", apiKey)
+	goodResp, err := http.DefaultClient.Do(goodReq)
+	if err != nil || goodResp.StatusCode != http.StatusOK {
+		t.Fatalf("internal create-or-join failed: %v", err)
+	}
+	var join1 joinRespJSON
+	_ = json.NewDecoder(goodResp.Body).Decode(&join1)
+	_ = goodResp.Body.Close()
+	if join1.Code != 0 || join1.RoomID == 0 {
+		t.Fatalf("unexpected join1: %+v", join1)
+	}
+
+	// 2. Connect via WebSocket (5-platform unified transport) -> verify balance loaded from mock platform (88888)
+	ws1 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", join1.BattleWSPort))
+	p1, _ := base64.StdEncoding.DecodeString(join1.TicketPayload)
+	s1, _ := base64.StdEncoding.DecodeString(join1.TicketSignature)
+	ws1.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: join1.RoomID, PlayerId: 20001, DisplayName: "跨服道友",
+		TicketPayload: p1, TicketSignature: s1,
+	})
+	fv1 := ws1.readFrame(t)
+	var v1 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv1.Payload, &v1)
+	if !v1.Success || len(v1.Snapshot.Seats) != 1 || v1.Snapshot.Seats[0].Coins != 88888 {
+		t.Fatalf("expected balance 88888 from external platform bridge, got %+v", &v1)
+	}
+
+	// Fire 1 shot (-1 coin -> 88887), then drop socket abruptly to simulate network disconnect
+	ws1.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90})
+	_ = ws1.readFrame(t) // FishingFireBroadcast
+	_ = ws1.conn.Close()
+
+	// 3. Client requests reconnect ticket reissue -> gets same RoomID & SeatIndex with fresh ticket!
+	reBody, _ := json.Marshal(map[string]any{
+		"player_id":         20001,
+		"display_name":      "跨服道友",
+		"sea_zone":          1,
+		"preferred_room_id": join1.RoomID,
+	})
+	reResp, err := http.Post(baseURL+"/api/fishing/reissue-ticket", "application/json", bytes.NewReader(reBody))
+	if err != nil {
+		t.Fatalf("reissue-ticket failed: %v", err)
+	}
+	var join2 joinRespJSON
+	_ = json.NewDecoder(reResp.Body).Decode(&join2)
+	_ = reResp.Body.Close()
+	if join2.RoomID != join1.RoomID || join2.SeatIndex != join1.SeatIndex {
+		t.Fatalf("expected reconnect to preserve room=%d seat=%d, got room=%d seat=%d", join1.RoomID, join1.SeatIndex, join2.RoomID, join2.SeatIndex)
+	}
+
+	ws2 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", join2.BattleWSPort))
+	defer ws2.conn.Close()
+	p2, _ := base64.StdEncoding.DecodeString(join2.TicketPayload)
+	s2, _ := base64.StdEncoding.DecodeString(join2.TicketSignature)
+	ws2.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: join2.RoomID, PlayerId: 20001, DisplayName: "跨服道友",
+		TicketPayload: p2, TicketSignature: s2,
+	})
+	fv2 := ws2.readFrame(t)
+	var v2 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv2.Payload, &v2)
+	if !v2.Success || v2.Snapshot.Seats[0].Coins != 88887 {
+		t.Fatalf("expected reconnected seat with coins=88887, got %+v", &v2)
+	}
+
+	// Explicit leave commits final settlement back to mock platform HTTP bridge
+	ws2.sendProto(t, &fishingpb.FishingLeaveTableRequest{RoomId: join2.RoomID})
+	_ = ws2.readFrame(t) // FishingLeaveTableResponse
+
+	mu.Lock()
+	finalBal := balances[20001]
+	calls := settleCalls
+	mu.Unlock()
+	if finalBal != 88887 || calls == 0 {
+		t.Fatalf("expected platform bridge settlement finalBal=88887 (calls>0), got bal=%d calls=%d", finalBal, calls)
+	}
+
+	// Verify duplicate IdempotencyKey is safely ignored by platform bridge contract
+	dupBal, err := bridge.CommitSettlement(context.Background(), platform.SettlementCommit{
+		IdempotencyKey: "dup-key-1", RoomID: join2.RoomID, PlayerID: 20001, DeltaCoins: -10, FinalCoins: 88877, Reason: "test",
+	})
+	if err != nil || dupBal != 88877 {
+		t.Fatalf("first idempotent commit failed: %v %d", err, dupBal)
+	}
+	dupBal2, err := bridge.CommitSettlement(context.Background(), platform.SettlementCommit{
+		IdempotencyKey: "dup-key-1", RoomID: join2.RoomID, PlayerID: 20001, DeltaCoins: -999, FinalCoins: 1, Reason: "test_retry",
+	})
+	if err != nil || dupBal2 != 88877 {
+		t.Fatalf("duplicate idempotent commit should return original 88877, got %v %d", err, dupBal2)
 	}
 }

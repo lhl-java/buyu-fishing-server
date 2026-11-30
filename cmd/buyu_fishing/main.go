@@ -40,6 +40,7 @@ func main() {
 		PublicHost:   *publicHost,
 		PublicWSTLS:  *publicWSTLS,
 		TicketSecret: *secret,
+		InternalKey:  *platformKey,
 		SavePath:     *savePath,
 		Platform:     bridge,
 	})

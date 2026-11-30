@@ -26,6 +26,7 @@ type Config struct {
 	PublicHost   string
 	PublicWSTLS  bool
 	TicketSecret string
+	InternalKey  string
 	SavePath     string
 	Platform     platform.Bridge
 }
@@ -80,6 +81,8 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/server-list", s.handleServerList)
 	httpMux.HandleFunc("/api/fishing/rooms", s.handleListRoomsHTTP)
 	httpMux.HandleFunc("/api/fishing/join-sea", s.handleJoinSeaHTTP)
+	httpMux.HandleFunc("/api/fishing/reissue-ticket", s.handleJoinSeaHTTP)
+	httpMux.HandleFunc("/internal/fishing/create-or-join", s.handleInternalCreateOrJoinHTTP)
 
 	// Full Meta-Game APIs backing all 31 UI screens across PC/Android/iOS/WebGL/WeChat
 	httpMux.HandleFunc("/api/player/login", s.handlePlayerLogin)
@@ -405,6 +408,14 @@ type joinSeaHTTPResp struct {
 	TicketPayloadB64  string `json:"ticket_payload"`
 	TicketSigB64      string `json:"ticket_signature"`
 	TicketDeadlineSec int64  `json:"ticket_deadline_sec"`
+}
+
+func (s *Server) handleInternalCreateOrJoinHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.InternalKey != "" && r.Header.Get("X-Internal-Key") != s.cfg.InternalKey {
+		http.Error(w, "unauthorized internal key", http.StatusUnauthorized)
+		return
+	}
+	s.handleJoinSeaHTTP(w, r)
 }
 
 func (s *Server) handleJoinSeaHTTP(w http.ResponseWriter, r *http.Request) {
