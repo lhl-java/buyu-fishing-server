@@ -369,17 +369,27 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	time.Sleep(90 * time.Millisecond)
 	rawFireGold, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 3, AimAngleDeg: 90, TargetFishId: goldFish.FishId})
 	_, _ = tcpConn.Write(rawFireGold)
-	fFireGold, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
 	var fbGold fishingpb.FishingFireBroadcast
-	_ = proto.Unmarshal(fFireGold.Payload, &fbGold)
+	for {
+		fr, _ := codec.ReadStreamFrame(tcpConn)
+		_ = ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &fbGold)
+			break
+		}
+	}
 
 	rawHitGold, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fbGold.BulletId, FishId: goldFish.FishId})
 	_, _ = tcpConn.Write(rawHitGold)
-	fCapGold, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
 	var capGold fishingpb.FishingCaptureBroadcast
-	_ = proto.Unmarshal(fCapGold.Payload, &capGold)
+	for {
+		fr, _ := codec.ReadStreamFrame(tcpConn)
+		_ = ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingCaptureBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &capGold)
+			break
+		}
+	}
 	if !capGold.Captured || capGold.TriggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY || capGold.DropShards < 5 {
 		t.Fatalf("expected Sun Wukong Golden Lucky passive (>=5 shards), got special=%v shards=%d", capGold.TriggeredSpecial, capGold.DropShards)
 	}
@@ -399,20 +409,31 @@ func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 
 	rawFireSw, _ := codec.EncodeMessage(&fishingpb.FishingFireRequest{ClientShotSeq: 4, AimAngleDeg: 90, TargetFishId: swordFish.FishId})
 	_, _ = tcpConn.Write(rawFireSw)
-	fFireSw, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
 	var fbSw fishingpb.FishingFireBroadcast
-	_ = proto.Unmarshal(fFireSw.Payload, &fbSw)
+	for {
+		fr, _ := codec.ReadStreamFrame(tcpConn)
+		_ = ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &fbSw)
+			break
+		}
+	}
 
 	rawHitSw, _ := codec.EncodeMessage(&fishingpb.FishingHitRequest{BulletId: fbSw.BulletId, FishId: swordFish.FishId})
 	_, _ = tcpConn.Write(rawHitSw)
-	// P1 capture triggers: CaptureBroadcast + SwordReadyNotify + RaceUpdate
-	fCapSw, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
-	fSwReady, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
-	fRaceUpd, _ := codec.ReadStreamFrame(tcpConn)
-	_ = ws.readFrame(t)
+	// P1 capture triggers: CaptureBroadcast (+ optional BountyNotify) + SwordReadyNotify + RaceUpdate
+	readBothNonBounty := func() codec.Frame {
+		for {
+			fr, _ := codec.ReadStreamFrame(tcpConn)
+			_ = ws.readFrame(t)
+			if fr.TypeName != "fishing.FishingBountyNotify" {
+				return fr
+			}
+		}
+	}
+	fCapSw := readBothNonBounty()
+	fSwReady := readBothNonBounty()
+	fRaceUpd := readBothNonBounty()
 	var capSw fishingpb.FishingCaptureBroadcast
 	_ = proto.Unmarshal(fCapSw.Payload, &capSw)
 	if !capSw.Captured || capSw.TriggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_SWORD_CRATE {
@@ -1023,15 +1044,30 @@ func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {
 
 	// 4. Score points in Round 1 by firing & capturing a fish -> verify TournamentScore updates!
 	fish1 := verify.Snapshot.Fishes[0]
+	for _, f := range verify.Snapshot.Fishes {
+		if f.SpecialTag == fishingpb.FishSpecialTag_FISH_SPECIAL_NONE && !f.IsBounty {
+			fish1 = f
+			break
+		}
+	}
 	ws.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: fish1.FishId})
-	ff1 := ws.readFrame(t)
 	var fire1 fishingpb.FishingFireBroadcast
-	_ = proto.Unmarshal(ff1.Payload, &fire1)
+	for {
+		fr := ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &fire1)
+			break
+		}
+	}
 	ws.sendProto(t, &fishingpb.FishingHitRequest{BulletId: fire1.BulletId, FishId: fish1.FishId})
-	_ = ws.readFrame(t) // CaptureBroadcast
-	ft1 := ws.readFrame(t)
 	var tScore1 fishingpb.FishingTournamentBroadcast
-	_ = proto.Unmarshal(ft1.Payload, &tScore1)
+	for {
+		fr := ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingTournamentBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &tScore1)
+			break
+		}
+	}
 	if tScore1.Tournament.Standings[0].PlayerId != 50001 || tScore1.Tournament.Standings[0].Score == 0 {
 		t.Fatalf("expected P1 to lead Round 1 after capture, got %+v", tScore1.Tournament.Standings)
 	}
