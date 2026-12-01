@@ -877,6 +877,10 @@ type FishingSeatInfo struct {
 	ComboCount    uint32                 `protobuf:"varint,14,opt,name=combo_count,json=comboCount,proto3" json:"combo_count,omitempty"`
 	CannonLevel   uint32                 `protobuf:"varint,15,opt,name=cannon_level,json=cannonLevel,proto3" json:"cannon_level,omitempty"`
 	SwordReady    bool                   `protobuf:"varint,16,opt,name=sword_ready,json=swordReady,proto3" json:"sword_ready,omitempty"` // True when seat holds a free Guanhai Xianjian super weapon
+	// Pure cosmetic overlays (0 stat bonus, ethical monetization)
+	AvatarFrameId string `protobuf:"bytes,17,opt,name=avatar_frame_id,json=avatarFrameId,proto3" json:"avatar_frame_id,omitempty"` // e.g. "cos_frame_fortune_gold"
+	RoomThemeId   string `protobuf:"bytes,18,opt,name=room_theme_id,json=roomThemeId,proto3" json:"room_theme_id,omitempty"`       // e.g. "cos_room_spring_banquet"
+	TitleBadge    string `protobuf:"bytes,19,opt,name=title_badge,json=titleBadge,proto3" json:"title_badge,omitempty"`            // e.g. "八方来财"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1021,6 +1025,27 @@ func (x *FishingSeatInfo) GetSwordReady() bool {
 		return x.SwordReady
 	}
 	return false
+}
+
+func (x *FishingSeatInfo) GetAvatarFrameId() string {
+	if x != nil {
+		return x.AvatarFrameId
+	}
+	return ""
+}
+
+func (x *FishingSeatInfo) GetRoomThemeId() string {
+	if x != nil {
+		return x.RoomThemeId
+	}
+	return ""
+}
+
+func (x *FishingSeatInfo) GetTitleBadge() string {
+	if x != nil {
+		return x.TitleBadge
+	}
+	return ""
 }
 
 type FishEntityInfo struct {
@@ -1324,8 +1349,11 @@ type FishingTableSnapshot struct {
 	ActiveBounty  *TableBountyInfo       `protobuf:"bytes,9,opt,name=active_bounty,json=activeBounty,proto3" json:"active_bounty,omitempty"`
 	ActiveBond    *FactionBondInfo       `protobuf:"bytes,10,opt,name=active_bond,json=activeBond,proto3" json:"active_bond,omitempty"`
 	ActiveRace    *FishingRaceState      `protobuf:"bytes,11,opt,name=active_race,json=activeRace,proto3" json:"active_race,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Multiplayer social visual sharing: any seated teammate owning a room theme shares it with the whole 4-player table (0 stat bonus)
+	SharedRoomThemeId    string `protobuf:"bytes,12,opt,name=shared_room_theme_id,json=sharedRoomThemeId,proto3" json:"shared_room_theme_id,omitempty"`
+	SharedRoomThemeOwner string `protobuf:"bytes,13,opt,name=shared_room_theme_owner,json=sharedRoomThemeOwner,proto3" json:"shared_room_theme_owner,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *FishingTableSnapshot) Reset() {
@@ -1433,6 +1461,20 @@ func (x *FishingTableSnapshot) GetActiveRace() *FishingRaceState {
 		return x.ActiveRace
 	}
 	return nil
+}
+
+func (x *FishingTableSnapshot) GetSharedRoomThemeId() string {
+	if x != nil {
+		return x.SharedRoomThemeId
+	}
+	return ""
+}
+
+func (x *FishingTableSnapshot) GetSharedRoomThemeOwner() string {
+	if x != nil {
+		return x.SharedRoomThemeOwner
+	}
+	return ""
 }
 
 type FishingSeatUpdate struct {
@@ -4192,7 +4234,7 @@ const file_fishing_proto_rawDesc = "" +
 	"\tclient_ms\x18\x02 \x01(\x04R\bclientMs\"R\n" +
 	"\x18FishingHeartbeatResponse\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\rR\x03seq\x12$\n" +
-	"\x0eserver_time_ms\x18\x02 \x01(\x04R\fserverTimeMs\"\xa1\x04\n" +
+	"\x0eserver_time_ms\x18\x02 \x01(\x04R\fserverTimeMs\"\x8e\x05\n" +
 	"\x0fFishingSeatInfo\x12\x1d\n" +
 	"\n" +
 	"seat_index\x18\x01 \x01(\rR\tseatIndex\x12\x1b\n" +
@@ -4214,7 +4256,11 @@ const file_fishing_proto_rawDesc = "" +
 	"comboCount\x12!\n" +
 	"\fcannon_level\x18\x0f \x01(\rR\vcannonLevel\x12\x1f\n" +
 	"\vsword_ready\x18\x10 \x01(\bR\n" +
-	"swordReady\"\x8f\x04\n" +
+	"swordReady\x12&\n" +
+	"\x0favatar_frame_id\x18\x11 \x01(\tR\ravatarFrameId\x12\"\n" +
+	"\rroom_theme_id\x18\x12 \x01(\tR\vroomThemeId\x12\x1f\n" +
+	"\vtitle_badge\x18\x13 \x01(\tR\n" +
+	"titleBadge\"\x8f\x04\n" +
 	"\x0eFishEntityInfo\x12\x17\n" +
 	"\afish_id\x18\x01 \x01(\x04R\x06fishId\x12#\n" +
 	"\rspecies_index\x18\x02 \x01(\rR\fspeciesIndex\x12\x19\n" +
@@ -4250,7 +4296,7 @@ const file_fishing_proto_rawDesc = "" +
 	"\rexpires_at_ms\x18\a \x01(\x04R\vexpiresAtMs\x12(\n" +
 	"\x10winner_player_id\x18\b \x01(\x04R\x0ewinnerPlayerId\x12\x1f\n" +
 	"\vwinner_name\x18\t \x01(\tR\n" +
-	"winnerName\"\xfa\x03\n" +
+	"winnerName\"\xe2\x04\n" +
 	"\x14FishingTableSnapshot\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x122\n" +
 	"\bsea_zone\x18\x02 \x01(\x0e2\x17.fishing.FishingSeaZoneR\aseaZone\x12$\n" +
@@ -4265,7 +4311,9 @@ const file_fishing_proto_rawDesc = "" +
 	" \x01(\v2\x18.fishing.FactionBondInfoR\n" +
 	"activeBond\x12:\n" +
 	"\vactive_race\x18\v \x01(\v2\x19.fishing.FishingRaceStateR\n" +
-	"activeRace\"\xbb\x01\n" +
+	"activeRace\x12/\n" +
+	"\x14shared_room_theme_id\x18\f \x01(\tR\x11sharedRoomThemeId\x125\n" +
+	"\x17shared_room_theme_owner\x18\r \x01(\tR\x14sharedRoomThemeOwner\"\xbb\x01\n" +
 	"\x11FishingSeatUpdate\x12\x17\n" +
 	"\aroom_id\x18\x01 \x01(\x04R\x06roomId\x12\x1d\n" +
 	"\n" +

@@ -103,6 +103,9 @@ type seatRecord struct {
 	totalCaught    uint32
 	swordReady     bool
 	isBot          bool
+	avatarFrameID  string
+	roomThemeID    string
+	titleBadge     string
 	catches        map[uint32]*catchBucket
 	sender         Sender
 }
@@ -513,6 +516,7 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	if req.PortraitIndex > 0 {
 		seat.portraitIndex = req.PortraitIndex
 	}
+	seat.avatarFrameID, seat.roomThemeID, seat.titleBadge = m.store.GetEquippedCosmetics(playerID)
 	if seat.sender != nil && seat.sender != sender {
 		_ = seat.sender.Close()
 	}
@@ -1858,6 +1862,10 @@ func (r *Room) buildSnapshotLocked(nowMs uint64) *fishingpb.FishingTableSnapshot
 	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 		if r.seats[i].occupied {
 			snap.Seats = append(snap.Seats, r.seats[i].toProto(i))
+			if snap.SharedRoomThemeId == "" && r.seats[i].roomThemeID != "" {
+				snap.SharedRoomThemeId = r.seats[i].roomThemeID
+				snap.SharedRoomThemeOwner = r.seats[i].displayName
+			}
 		}
 	}
 	for _, f := range r.fishes {
@@ -1884,6 +1892,9 @@ func (s *seatRecord) toProto(idx uint32) *fishingpb.FishingSeatInfo {
 		ComboCount:    s.comboCount,
 		CannonLevel:   s.cannonLevel,
 		SwordReady:    s.swordReady,
+		AvatarFrameId: s.avatarFrameID,
+		RoomThemeId:   s.roomThemeID,
+		TitleBadge:    s.titleBadge,
 	}
 }
 

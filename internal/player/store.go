@@ -127,6 +127,16 @@ type Profile struct {
 	EventNodes     []EventNode                   `json:"event_nodes"`
 	Mails          []MailItem                    `json:"mails"`
 	FriendIDs      []uint64                      `json:"friend_ids"`
+
+	// Tiered Ethical Monetization & Never-Expiring Travel Pass (0 Pay-to-Win)
+	OwnedCosmetics          []string          `json:"owned_cosmetics"`
+	EquippedCosmetics       map[string]string `json:"equipped_cosmetics"`
+	Entitlements            map[string]bool   `json:"entitlements"`
+	TravelPassXP            uint32            `json:"travel_pass_xp"`
+	TravelPassFreeClaimed   []int             `json:"travel_pass_free_claimed"`
+	TravelPassDeluxeClaimed []int             `json:"travel_pass_deluxe_claimed"`
+	VoluntaryAdDay          string            `json:"voluntary_ad_day,omitempty"`
+	VoluntaryAdClaimsToday  int               `json:"voluntary_ad_claims_today"`
 }
 
 type OnlinePresence struct {
@@ -238,10 +248,10 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 		},
 		Encyclopedia: make(map[uint32]*EncyclopediaEntry),
 		DailyTasks: []TaskProgress{
-			{ID: "daily_shots_20", Title: "初试仙炮", Description: "在任意海域发射 20 发灵弹", Target: 20, RewardCoins: 2000, RewardShard: 5},
-			{ID: "daily_catch_15", Title: "满载而归", Description: "累计捕获 15 条灵鱼", Target: 15, RewardCoins: 3500, RewardShard: 10},
-			{ID: "daily_skill_3", Title: "仙法显威", Description: "释放 3 次捕鱼仙法技能", Target: 3, RewardCoins: 2500, RewardShard: 8},
-			{ID: "daily_boss_1", Title: "同桌共斗", Description: "参与击杀 1 次海域 Boss", Target: 1, RewardCoins: 10000, RewardShard: 25},
+			{ID: "daily_shots_20", Title: "轻松试炮", Description: "随进随玩：在任意海域发射 20 发灵弹（不逼打卡）", Target: 20, RewardCoins: 2000, RewardShard: 5},
+			{ID: "daily_catch_15", Title: "渔获满舱", Description: "休闲游历：累计捕获 15 条灵鱼", Target: 15, RewardCoins: 3500, RewardShard: 10},
+			{ID: "daily_skill_3", Title: "仙法助兴", Description: "随手体验：释放 3 次捕鱼仙法技能", Target: 3, RewardCoins: 2500, RewardShard: 8},
+			{ID: "daily_boss_1", Title: "同桌共斗", Description: "好友同乐：参与击杀 1 次海域 Boss", Target: 1, RewardCoins: 10000, RewardShard: 25},
 		},
 		Achievements: []TaskProgress{
 			{ID: "ach_catch_50", Title: "灵海渔徒", Description: "生涯累计捕获 50 条鱼", Target: 50, RewardCoins: 8000, RewardShard: 15},
@@ -250,13 +260,13 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 			{ID: "ach_boss_5", Title: "东海屠龙客", Description: "累计参与击杀 5 次海域 Boss", Target: 5, RewardCoins: 50000, RewardShard: 80},
 		},
 		SignIn: []SignInDay{
-			{Day: 1, Title: "第一日·灵币礼", IconID: "icons/coin", Coins: 3000},
-			{Day: 2, Title: "第二日·灵玉碎片", IconID: "icons/jade-shard", Shards: 15},
-			{Day: 3, Title: "第三日·冰封仙符", IconID: "icons/ice", ItemID: "ice", ItemCount: 5},
-			{Day: 4, Title: "第四日·金丝渔网", IconID: "icons/net", ItemID: "net", ItemCount: 5, Coins: 5000},
-			{Day: 5, Title: "第五日·龙宫秘钥", IconID: "icons/key", ItemID: "key", ItemCount: 3},
-			{Day: 6, Title: "第六日·东海灵珠", IconID: "icons/pearl", ItemID: "pearl", ItemCount: 3, Shards: 25},
-			{Day: 7, Title: "第七日·仙海大宝箱", IconID: "icons/chest", ItemID: "chest", ItemCount: 2, Coins: 15000},
+			{Day: 1, Title: "第1次登港·灵币礼", IconID: "icons/coin", Coins: 3000},
+			{Day: 2, Title: "第2次登港·灵玉碎片", IconID: "icons/jade-shard", Shards: 15},
+			{Day: 3, Title: "第3次登港·冰封仙符", IconID: "icons/ice", ItemID: "ice", ItemCount: 5},
+			{Day: 4, Title: "第4次登港·金丝渔网", IconID: "icons/net", ItemID: "net", ItemCount: 5, Coins: 5000},
+			{Day: 5, Title: "第5次登港·龙宫秘钥", IconID: "icons/key", ItemID: "key", ItemCount: 3},
+			{Day: 6, Title: "第6次登港·东海灵珠", IconID: "icons/pearl", ItemID: "pearl", ItemCount: 3, Shards: 25},
+			{Day: 7, Title: "第7次登港·仙海大宝箱", IconID: "icons/chest", ItemID: "chest", ItemCount: 2, Coins: 15000},
 		},
 		EventNodes: []EventNode{
 			{NodeID: 1, Title: "蓬莱浅滩", RequiredFish: 5, RewardCoins: 3000, RewardShards: 8, RewardShells: 5},
@@ -268,10 +278,15 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 		Mails: []MailItem{
 			{
 				MailID: s.nextMailID.Add(1), Title: "欢迎来到《灵海仙渔》",
-				Body: "道友初入仙港，特赠启动灵币与灵玉碎片，祝四海丰收、同桌斩龙！",
+				Body: "道友初入仙港，特赠启动灵币与灵玉碎片，祝四海丰收、同桌斩龙！本游戏不肝不氪不打卡、游历通行证永不过期。",
 				SentAtSec: now, RewardCoins: 5000, RewardShards: 15, ItemID: "ice", ItemCount: 3,
 			},
 		},
+		OwnedCosmetics:          []string{},
+		EquippedCosmetics:       make(map[string]string),
+		Entitlements:            make(map[string]bool),
+		TravelPassFreeClaimed:   []int{},
+		TravelPassDeluxeClaimed: []int{},
 	}
 	s.players[playerID] = p
 	s.persistLocked()
@@ -285,6 +300,7 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 	if !ok {
 		p = s.newDefaultProfileLocked(playerID, name, portrait)
 	} else {
+		ensureMonetizationFieldsLocked(p)
 		if name != "" && p.DisplayName == "" {
 			p.DisplayName = name
 		}
@@ -356,6 +372,11 @@ func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string
 		p = s.newDefaultProfileLocked(playerID, "", 0)
 	}
 	p.TotalCaught++
+	// Never-expiring Travel Pass XP grows organically from casual catches (0 FOMO)
+	p.TravelPassXP += 10
+	if isBoss {
+		p.TravelPassXP += 40
+	}
 	if rewardCoins > p.BiggestCatch {
 		p.BiggestCatch = rewardCoins
 	}

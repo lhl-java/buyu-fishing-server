@@ -153,6 +153,10 @@ message FishingSeatInfo {
   uint32 combo_count    = 14;
   uint32 cannon_level   = 15;
   bool sword_ready      = 16; // True when seat holds a free Guanhai Xianjian super weapon
+  // Pure cosmetic overlays (0 stat bonus, ethical monetization)
+  string avatar_frame_id = 17; // e.g. "cos_frame_fortune_gold"
+  string room_theme_id   = 18; // e.g. "cos_room_spring_banquet"
+  string title_badge     = 19; // e.g. "八方来财"
 }
 
 message FishEntityInfo {
@@ -200,6 +204,9 @@ message FishingTableSnapshot {
   TableBountyInfo active_bounty  = 9;
   FactionBondInfo active_bond    = 10;
   FishingRaceState active_race   = 11;
+  // Multiplayer social visual sharing: any seated teammate owning a room theme shares it with the whole 4-player table (0 stat bonus)
+  string shared_room_theme_id    = 12;
+  string shared_room_theme_owner = 13;
 }
 
 message FishingSeatUpdate {

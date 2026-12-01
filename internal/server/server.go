@@ -103,6 +103,14 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/friends/add", s.handleFriendsAdd)
 	httpMux.HandleFunc("/api/ranking", s.handleRanking)
 
+	// Tiered Ethical Monetization & Never-Expiring Travel Pass (0 Pay-to-Win)
+	httpMux.HandleFunc("/api/monetization/catalog", s.handleMonetizationCatalog)
+	httpMux.HandleFunc("/api/monetization/buy-cosmetic", s.handleMonetizationBuyCosmetic)
+	httpMux.HandleFunc("/api/monetization/equip-cosmetic", s.handleMonetizationEquipCosmetic)
+	httpMux.HandleFunc("/api/monetization/claim-pass", s.handleMonetizationClaimPass)
+	httpMux.HandleFunc("/api/monetization/voluntary-ad-reward", s.handleMonetizationVoluntaryAd)
+	httpMux.HandleFunc("/api/monetization/unlock-entitlement", s.handleMonetizationUnlockEntitlement)
+
 	s.httpSv = &http.Server{Handler: withCORS(httpMux)}
 
 	wsMux := http.NewServeMux()
@@ -191,9 +199,10 @@ func (s *Server) handlePlayerLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	prof := s.store.GetOrCreate(req.PlayerID, req.DisplayName, req.PortraitIndex)
 	writeJSON(w, map[string]any{
-		"code":    0,
-		"profile": prof,
-		"shop":    player.ShopCatalog,
+		"code":         0,
+		"profile":      prof,
+		"shop":         player.ShopCatalog,
+		"monetization": player.BuildMonetizationCatalog(),
 	})
 }
 
@@ -410,6 +419,109 @@ func (s *Server) handleRanking(w http.ResponseWriter, r *http.Request) {
 		tab = "coins"
 	}
 	writeJSON(w, map[string]any{"code": 0, "tab": tab, "entries": s.store.Ranking(tab, 20)})
+}
+
+func (s *Server) handleMonetizationCatalog(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"code":    0,
+		"catalog": player.BuildMonetizationCatalog(),
+	})
+}
+
+func (s *Server) handleMonetizationBuyCosmetic(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID   uint64 `json:"player_id"`
+		CosmeticID string `json:"cosmetic_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.BuyCosmetic(req.PlayerID, req.CosmeticID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationEquipCosmetic(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID   uint64 `json:"player_id"`
+		Slot       string `json:"slot"`
+		CosmeticID string `json:"cosmetic_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.EquipCosmetic(req.PlayerID, req.Slot, req.CosmeticID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationClaimPass(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		Tier     int    `json:"tier"`
+		Deluxe   bool   `json:"deluxe"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.ClaimTravelPassTier(req.PlayerID, req.Tier, req.Deluxe)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationVoluntaryAd(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID  uint64 `json:"player_id"`
+		Placement string `json:"placement"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, adSkipped, rem, msg, err := s.store.ClaimVoluntaryAdReward(req.PlayerID, req.Placement)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error(), "ad_skipped": adSkipped, "remaining_today": rem, "profile": prof})
+		return
+	}
+	s.manager.CreditLiveSeatCoins(req.PlayerID, player.VoluntaryAdRewardCoins)
+	writeJSON(w, map[string]any{
+		"code":            0,
+		"ad_skipped":      adSkipped,
+		"granted_coins":   player.VoluntaryAdRewardCoins,
+		"remaining_today": rem,
+		"message":         msg,
+		"profile":         prof,
+	})
+}
+
+func (s *Server) handleMonetizationUnlockEntitlement(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID        uint64 `json:"player_id"`
+		EntitlementID   string `json:"entitlement_id"`
+		PlatformChannel string `json:"platform_channel"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.UnlockEntitlement(req.PlayerID, req.EntitlementID, req.PlatformChannel)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
 
 type joinSeaHTTPReq struct {

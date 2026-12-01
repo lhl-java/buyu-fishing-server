@@ -823,3 +823,130 @@ func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
 		}
 	}
 }
+
+func TestEthicalMonetizationZeroP2WAndAdFreePass(t *testing.T) {
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Verify catalog policy guarantees: ZERO P2W, ZERO stat gacha, ZERO forced interstitials, ZERO stamina lock, NEVER season-wiped pass
+	catResp, err := http.Get(baseURL + "/api/monetization/catalog")
+	if err != nil || catResp.StatusCode != 200 {
+		t.Fatalf("monetization catalog GET failed: err=%v", err)
+	}
+	var catBody map[string]any
+	_ = json.NewDecoder(catResp.Body).Decode(&catBody)
+	_ = catResp.Body.Close()
+	catalog := catBody["catalog"].(map[string]any)
+	policy := catalog["policy"].(map[string]any)
+	if policy["pay_to_win"].(bool) || policy["gacha_for_stats"].(bool) ||
+		policy["forced_interstitials"].(bool) || policy["stamina_lock"].(bool) || policy["season_wipe_pass"].(bool) {
+		t.Fatalf("ethical monetization red line violated: %+v", policy)
+	}
+
+	// 2. Login player 40001 -> check initial cannon power, buy pure cosmetic frame + room theme -> verify ZERO stat change!
+	login := postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 40001, "display_name": "招财道长", "portrait_index": 6})
+	if login["code"].(float64) != 0 || login["monetization"] == nil {
+		t.Fatalf("login failed or missing monetization catalog: %+v", login)
+	}
+	lvlBefore, powBefore := sv.Store().GetCannonLevelAndPower(40001, 1)
+
+	buyFrame := postJSON(t, baseURL+"/api/monetization/buy-cosmetic", map[string]any{"player_id": 40001, "cosmetic_id": "cos_frame_fortune_gold"})
+	if buyFrame["code"].(float64) != 0 {
+		t.Fatalf("buy cosmetic frame failed: %+v", buyFrame)
+	}
+	buyTheme := postJSON(t, baseURL+"/api/monetization/buy-cosmetic", map[string]any{"player_id": 40001, "cosmetic_id": "cos_room_spring_banquet"})
+	if buyTheme["code"].(float64) != 0 {
+		t.Fatalf("buy room theme failed: %+v", buyTheme)
+	}
+	lvlAfter, powAfter := sv.Store().GetCannonLevelAndPower(40001, 1)
+	if lvlBefore != lvlAfter || powBefore != powAfter {
+		t.Fatalf("cosmetics must NEVER alter combat stats! before=(%d,%d) after=(%d,%d)", lvlBefore, powBefore, lvlAfter, powAfter)
+	}
+
+	// 3. Join table with P1 (owning room theme) + P2 (free player) -> verify BOTH seats receive SharedRoomThemeId!
+	j1 := joinSeaHTTP(t, baseURL, 40001, "招财道长", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
+	ws1 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j1.BattleWSPort))
+	defer ws1.conn.Close()
+	p1, _ := base64.StdEncoding.DecodeString(j1.TicketPayload)
+	s1, _ := base64.StdEncoding.DecodeString(j1.TicketSignature)
+	ws1.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j1.RoomID, PlayerId: 40001, DisplayName: "招财道长", PortraitIndex: 6,
+		TicketPayload: p1, TicketSignature: s1,
+	})
+	fv1 := ws1.readFrame(t)
+	var v1 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv1.Payload, &v1)
+	if !v1.Success || v1.Snapshot.SharedRoomThemeId != "cos_room_spring_banquet" || v1.Snapshot.Seats[0].AvatarFrameId != "cos_frame_fortune_gold" {
+		t.Fatalf("expected shared room theme + avatar frame on snapshot, got theme=%q frame=%q",
+			v1.Snapshot.SharedRoomThemeId, v1.Snapshot.Seats[0].AvatarFrameId)
+	}
+
+	// Free teammate P2 joins same table -> automatically shares P1's Spring Banquet visual theme!
+	j2 := joinSeaHTTP(t, baseURL, 40002, "免费道友", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
+	ws2 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j2.BattleWSPort))
+	defer ws2.conn.Close()
+	p2, _ := base64.StdEncoding.DecodeString(j2.TicketPayload)
+	s2, _ := base64.StdEncoding.DecodeString(j2.TicketSignature)
+	ws2.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j2.RoomID, PlayerId: 40002, DisplayName: "免费道友",
+		TicketPayload: p2, TicketSignature: s2,
+	})
+	fv2 := ws2.readFrame(t)
+	var v2 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv2.Payload, &v2)
+	if !v2.Success || v2.Snapshot.SharedRoomThemeId != "cos_room_spring_banquet" || v2.Snapshot.SharedRoomThemeOwner != "招财道长" {
+		t.Fatalf("expected free teammate P2 to share P1 room theme, got %q / %q", v2.Snapshot.SharedRoomThemeId, v2.Snapshot.SharedRoomThemeOwner)
+	}
+
+	// 4. Voluntary Rewarded Ad (Mini-Game/Web tier) + Permanent Ad-Free Card instant ad-skip
+	ad1 := postJSON(t, baseURL+"/api/monetization/voluntary-ad-reward", map[string]any{"player_id": 40002, "placement": "harbor_bonus"})
+	if ad1["code"].(float64) != 0 || ad1["ad_skipped"].(bool) {
+		t.Fatalf("expected normal voluntary ad reward without ad-free card, got %+v", ad1)
+	}
+	adFree := postJSON(t, baseURL+"/api/monetization/unlock-entitlement", map[string]any{
+		"player_id": 40002, "entitlement_id": "ad_free_forever", "platform_channel": "WeChatMiniGame",
+	})
+	if adFree["code"].(float64) != 0 {
+		t.Fatalf("unlock ad_free_forever failed: %+v", adFree)
+	}
+	ad2 := postJSON(t, baseURL+"/api/monetization/voluntary-ad-reward", map[string]any{"player_id": 40002, "placement": "harbor_bonus"})
+	if ad2["code"].(float64) != 0 || !ad2["ad_skipped"].(bool) {
+		t.Fatalf("expected ad_skipped=true after permanent ad-free card, got %+v", ad2)
+	}
+
+	// 5. Never-Expiring Travel Pass organic XP + Free & Deluxe claim + PC/Console DLC entitlement
+	for i := 0; i < 5; i++ {
+		sv.Store().RecordCapture(40002, 1, "01-xiaojinyu", 500, false, 0, 0) // 5 * 10 = 50 XP -> Tier 1 unlocked!
+	}
+	passFree := postJSON(t, baseURL+"/api/monetization/claim-pass", map[string]any{"player_id": 40002, "tier": 1, "deluxe": false})
+	if passFree["code"].(float64) != 0 {
+		t.Fatalf("free travel pass tier 1 claim failed: %+v", passFree)
+	}
+	// Deluxe tier denied before entitlement, succeeds immediately after unlocking never-expiring deluxe track
+	if denied := postJSON(t, baseURL+"/api/monetization/claim-pass", map[string]any{"player_id": 40002, "tier": 1, "deluxe": true}); denied["code"].(float64) == 0 {
+		t.Fatalf("expected deluxe pass claim rejection before unlock")
+	}
+	if unl := postJSON(t, baseURL+"/api/monetization/unlock-entitlement", map[string]any{
+		"player_id": 40002, "entitlement_id": "travel_pass_deluxe", "platform_channel": "Steam",
+	}); unl["code"].(float64) != 0 {
+		t.Fatalf("unlock travel_pass_deluxe failed: %+v", unl)
+	}
+	if okDeluxe := postJSON(t, baseURL+"/api/monetization/claim-pass", map[string]any{"player_id": 40002, "tier": 1, "deluxe": true}); okDeluxe["code"].(float64) != 0 {
+		t.Fatalf("deluxe pass tier 1 claim failed: %+v", okDeluxe)
+	}
+	if dlc := postJSON(t, baseURL+"/api/monetization/unlock-entitlement", map[string]any{
+		"player_id": 40002, "entitlement_id": "dlc_classics_wardrobe", "platform_channel": "Steam",
+	}); dlc["code"].(float64) != 0 {
+		t.Fatalf("unlock PC DLC failed: %+v", dlc)
+	}
+}
