@@ -111,6 +111,10 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/monetization/voluntary-ad-reward", s.handleMonetizationVoluntaryAd)
 	httpMux.HandleFunc("/api/monetization/unlock-entitlement", s.handleMonetizationUnlockEntitlement)
 
+	// Fair Multi-Round Elimination Tournaments & Permanent Non-Demoting Career Tier
+	httpMux.HandleFunc("/api/tournament/catalog", s.handleTournamentCatalog)
+	httpMux.HandleFunc("/api/tournament/join", s.handleTournamentJoin)
+
 	s.httpSv = &http.Server{Handler: withCORS(httpMux)}
 
 	wsMux := http.NewServeMux()
@@ -203,6 +207,7 @@ func (s *Server) handlePlayerLogin(w http.ResponseWriter, r *http.Request) {
 		"profile":      prof,
 		"shop":         player.ShopCatalog,
 		"monetization": player.BuildMonetizationCatalog(),
+		"tournament":   player.BuildTournamentCatalog(),
 	})
 }
 
@@ -522,6 +527,54 @@ func (s *Server) handleMonetizationUnlockEntitlement(w http.ResponseWriter, r *h
 		return
 	}
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleTournamentCatalog(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, map[string]any{
+		"code":       0,
+		"tournament": player.BuildTournamentCatalog(),
+	})
+}
+
+func (s *Server) handleTournamentJoin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID      uint64 `json:"player_id"`
+		DisplayName   string `json:"display_name"`
+		PortraitIndex uint32 `json:"portrait_index"`
+		CupID         string `json:"cup_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	joinResp, tournamentID, cupTitle, err := s.manager.EnrollTournament(
+		r.Context(), req.PlayerID, req.DisplayName, req.PortraitIndex, req.CupID,
+		s.cfg.PublicHost, s.TCPPort(), s.WSPort(),
+	)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{
+		"code":                0,
+		"tournament_id":       tournamentID,
+		"cup_title":           cupTitle,
+		"room_id":             joinResp.RoomId,
+		"sea_zone":            uint32(joinResp.SeaZone),
+		"seat_index":          joinResp.SeatIndex,
+		"battle_host":         joinResp.BattleHost,
+		"battle_tcp_port":     joinResp.BattleTcpPort,
+		"battle_ws_port":      joinResp.BattleWsPort,
+		"battle_ws_tls":       s.cfg.PublicWSTLS,
+		"ticket_payload":      base64.StdEncoding.EncodeToString(joinResp.TicketPayload),
+		"ticket_signature":    base64.StdEncoding.EncodeToString(joinResp.TicketSignature),
+		"ticket_deadline_sec": joinResp.TicketDeadlineSec,
+		"profile":             s.store.GetOrCreate(req.PlayerID, req.DisplayName, req.PortraitIndex),
+	})
 }
 
 type joinSeaHTTPReq struct {

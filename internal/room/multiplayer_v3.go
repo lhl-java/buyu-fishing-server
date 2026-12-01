@@ -310,8 +310,12 @@ func (m *Manager) HandleSwordBurst(r *Room, seatIdx uint32, req *fishingpb.Fishi
 	pid := seat.playerID
 
 	var raceUpdate *fishingpb.FishingRaceBroadcast
+	var tournamentUpdate *fishingpb.FishingTournamentBroadcast
 	if racePoints > 0 {
 		raceUpdate = r.addRaceScoreLocked(seatIdx, racePoints, nowMs)
+		if r.tournament != nil {
+			tournamentUpdate = r.addTournamentScoreLocked(seatIdx, racePoints*10, nowMs)
+		}
 	}
 
 	out := &fishingpb.FishingSwordBurstBroadcast{
@@ -335,6 +339,9 @@ func (m *Manager) HandleSwordBurst(r *Room, seatIdx uint32, req *fishingpb.Fishi
 	broadcast(targets, out)
 	if raceUpdate != nil {
 		broadcast(targets, raceUpdate)
+	}
+	if tournamentUpdate != nil {
+		broadcast(targets, tournamentUpdate)
 	}
 }
 

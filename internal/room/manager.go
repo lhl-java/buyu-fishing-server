@@ -142,6 +142,7 @@ type Room struct {
 	activeBounty    *fishingpb.TableBountyInfo
 	activeBond      *fishingpb.FactionBondInfo
 	activeRace      *fishingpb.FishingRaceState
+	tournament      *tournamentRoomState
 	frozenUntilMs   uint64
 	waveCount       uint64
 	rng             *rand.Rand
@@ -160,9 +161,10 @@ type Manager struct {
 	secret        []byte
 	bridge        platform.Bridge
 	store         *player.Store
-	rooms         map[uint64]*Room
-	nextRoomID    atomic.Uint64
-	settleSeq     atomic.Uint64
+	rooms            map[uint64]*Room
+	nextRoomID       atomic.Uint64
+	nextTournamentID atomic.Uint64
+	settleSeq        atomic.Uint64
 	stopCh        chan struct{}
 	stopOnce      sync.Once
 	Deterministic bool
@@ -186,6 +188,7 @@ func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store
 		stopCh: make(chan struct{}),
 	}
 	m.nextRoomID.Store(1000)
+	m.nextTournamentID.Store(5000)
 	go m.waveLoop()
 	return m
 }
@@ -204,6 +207,9 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {
+		if r.tournament != nil {
+			continue
+		}
 		if seaFilter == 0 || uint32(r.seaCfg.Zone) == seaFilter {
 			rooms = append(rooms, r)
 		}
@@ -262,6 +268,9 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 	var seatIdx uint32
 
 	for _, r := range m.rooms {
+		if r.tournament != nil {
+			continue
+		}
 		r.mu.Lock()
 		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 			if r.seats[i].occupied && r.seats[i].playerID == req.PlayerId &&
@@ -318,7 +327,7 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 	if chosen == nil {
 		nowMs := m.nowMs()
 		for _, r := range m.rooms {
-			if r.seaCfg.Zone != seaZone {
+			if r.tournament != nil || r.seaCfg.Zone != seaZone {
 				continue
 			}
 			var evictedUpd *fishingpb.FishingSeatUpdate
@@ -610,25 +619,29 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		Seat:         seat.toProto(seatIdx),
 		ServerTimeMs: nowMs,
 	}
+	isTournament := r.tournament != nil
 	others := r.allSendersLocked()
 	r.mu.Unlock()
 
 	if pid != 0 {
 		m.store.SetPresence(pid, false, 0, 0)
-		m.store.SyncCoins(pid, finalCoins)
-		seq := m.settleSeq.Add(1)
-		reason := "disconnect_checkpoint"
-		if releaseSeat {
-			reason = "leave_table"
+		// Tournament rooms use identical free fair chips; never overwrite main wallet with tournament chips!
+		if !isTournament {
+			m.store.SyncCoins(pid, finalCoins)
+			seq := m.settleSeq.Add(1)
+			reason := "disconnect_checkpoint"
+			if releaseSeat {
+				reason = "leave_table"
+			}
+			_, _ = m.bridge.CommitSettlement(context.Background(), platform.SettlementCommit{
+				IdempotencyKey: fmt.Sprintf("%d:%d:%d", r.id, pid, seq),
+				RoomID:         r.id,
+				PlayerID:       pid,
+				DeltaCoins:     delta,
+				FinalCoins:     finalCoins,
+				Reason:         reason,
+			})
 		}
-		_, _ = m.bridge.CommitSettlement(context.Background(), platform.SettlementCommit{
-			IdempotencyKey: fmt.Sprintf("%d:%d:%d", r.id, pid, seq),
-			RoomID:         r.id,
-			PlayerID:       pid,
-			DeltaCoins:     delta,
-			FinalCoins:     finalCoins,
-			Reason:         reason,
-		})
 	}
 	broadcast(others, update)
 	if bondUpdate != nil {
@@ -1034,6 +1047,7 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		}
 	}
 
+	var tournamentUpdate *fishingpb.FishingTournamentBroadcast
 	if captured {
 		if activeBond == fishingpb.FactionBondType_FACTION_BOND_JOURNEY_WEST && (fish.species.IsBoss || fish.species.Multiplier >= 10) {
 			// 齐天闹海阵营羁绊：捕获中大鱼或 Boss 额外 +1 灵玉碎片
@@ -1050,6 +1064,15 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			racePts += pts
 		}
 		raceUpdate = r.addRaceScoreLocked(seatIdx, racePts, nowMs)
+		if r.tournament != nil {
+			tPts := racePts * 10
+			if fish.species.IsBoss {
+				tPts += 500
+			} else if triggeredSpecial != fishingpb.FishSpecialTag_FISH_SPECIAL_NONE {
+				tPts += 150
+			}
+			tournamentUpdate = r.addTournamentScoreLocked(seatIdx, tPts, nowMs)
+		}
 
 		if !m.Deterministic && (fish.species.IsBoss || (triggeredSpecial == fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY && r.rng.Intn(100) < 40)) {
 			wheelBroadcast, _, _, wheelShards = r.triggerWheelLocked(seatIdx, nowMs, false)
@@ -1174,6 +1197,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	}
 	if raceUpdate != nil {
 		broadcast(targets, raceUpdate)
+	}
+	if tournamentUpdate != nil {
+		broadcast(targets, tournamentUpdate)
 	}
 }
 
@@ -1450,6 +1476,10 @@ func (m *Manager) tickAllRooms() {
 		var bountyNotify *fishingpb.FishingBountyNotify
 		var bossAttack *fishingpb.FishingBossAttackBroadcast
 		var raceUpdate *fishingpb.FishingRaceBroadcast
+		var tournamentUpdate *fishingpb.FishingTournamentBroadcast
+		var tournamentDirectElims []targetedMessage
+		var tournamentSeatUpds []*fishingpb.FishingSeatUpdate
+		var tournamentPayouts []tournamentPayoutJob
 		var botSeatUpds []*fishingpb.FishingSeatUpdate
 		var botBondUpd *fishingpb.FishingFactionBondUpdate
 		var botFires []*fishingpb.FishingFireBroadcast
@@ -1462,9 +1492,22 @@ func (m *Manager) tickAllRooms() {
 		// Cold-start AI table companions: auto-fill 1..2 bots for solo human rooms and tick their shots
 		botSeatUpds, botBondUpd = r.reconcileBotsLocked(nowMs)
 		var botRaceUpd *fishingpb.FishingRaceBroadcast
-		botFires, botCaps, botEmotes, botRaceUpd = r.tickBotsLocked(nowMs, false)
+		var botTournamentUpd *fishingpb.FishingTournamentBroadcast
+		botFires, botCaps, botEmotes, botRaceUpd, botTournamentUpd = r.tickBotsLocked(nowMs, false)
 		if botRaceUpd != nil {
 			raceUpdate = botRaceUpd
+		}
+		if botTournamentUpd != nil {
+			tournamentUpdate = botTournamentUpd
+		}
+
+		// Fair Multi-Round Tournament timer settlement & automatic escalation
+		if r.tournament != nil && !r.tournament.finished && nowMs >= r.tournament.roundEndsMs {
+			var tNextWave *fishingpb.FishSpawnBatch
+			tournamentUpdate, tournamentDirectElims, tournamentSeatUpds, tNextWave, tournamentPayouts = r.settleTournamentRoundLocked(nowMs)
+			if tNextWave != nil {
+				batch = tNextWave
+			}
 		}
 
 		// Check 60s Fishing Race completion
@@ -1502,9 +1545,9 @@ func (m *Manager) tickAllRooms() {
 			}
 		}
 
-		if len(r.fishes) < MaxActiveFishes && nowMs >= r.frozenUntilMs {
+		if batch == nil && len(r.fishes) < MaxActiveFishes && nowMs >= r.frozenUntilMs {
 			r.waveCount++
-			if !m.Deterministic && r.activeRace == nil && r.waveCount%12 == 0 {
+			if !m.Deterministic && r.tournament == nil && r.activeRace == nil && r.waveCount%12 == 0 {
 				raceUpdate = r.startRaceLocked(nowMs)
 			}
 			switch {
@@ -1525,6 +1568,13 @@ func (m *Manager) tickAllRooms() {
 		targets := r.allSendersLocked()
 		r.mu.Unlock()
 
+		if len(tournamentPayouts) > 0 {
+			m.applyTournamentPayouts(tournamentPayouts)
+		}
+		for _, de := range tournamentDirectElims {
+			_ = de.sender.SendProto(de.msg)
+		}
+
 		if raceWinPid != 0 {
 			m.store.SyncCoins(raceWinPid, raceWinTotal)
 			if raceWinShards > 0 {
@@ -1535,6 +1585,9 @@ func (m *Manager) tickAllRooms() {
 		if len(targets) > 0 {
 			for _, su := range botSeatUpds {
 				broadcast(targets, su)
+			}
+			for _, tsu := range tournamentSeatUpds {
+				broadcast(targets, tsu)
 			}
 			if botBondUpd != nil {
 				broadcast(targets, botBondUpd)
@@ -1559,6 +1612,9 @@ func (m *Manager) tickAllRooms() {
 			}
 			if raceUpdate != nil {
 				broadcast(targets, raceUpdate)
+			}
+			if tournamentUpdate != nil {
+				broadcast(targets, tournamentUpdate)
 			}
 		}
 	}
@@ -1858,6 +1914,9 @@ func (r *Room) buildSnapshotLocked(nowMs uint64) *fishingpb.FishingTableSnapshot
 		ActiveBounty:  r.activeBounty,
 		ActiveBond:    r.activeBond,
 		ActiveRace:    cloneRaceState(r.activeRace),
+	}
+	if r.tournament != nil {
+		snap.ActiveTournament = r.buildTournamentProtoLocked(r.tournament.lastPhase, r.tournament.headline, nil)
 	}
 	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 		if r.seats[i].occupied {

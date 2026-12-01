@@ -68,6 +68,10 @@ func (r *Room) evictOneBotLocked(nowMs uint64) (uint32, bool, *fishingpb.Fishing
 // reconcileBotsLocked maintains lively AI table companions when only 1 human is playing,
 // immediately yields seats when a 2nd human joins, and clears all bots when the room is empty.
 func (r *Room) reconcileBotsLocked(nowMs uint64) ([]*fishingpb.FishingSeatUpdate, *fishingpb.FishingFactionBondUpdate) {
+	// Fair tournaments manage their own 4-seat bracket across rounds
+	if r.tournament != nil {
+		return nil, nil
+	}
 	humans, bots := r.countSeatsLocked()
 	var seatUpdates []*fishingpb.FishingSeatUpdate
 	changed := false
@@ -162,9 +166,10 @@ func (r *Room) tickBotsLocked(nowMs uint64, deterministic bool) (
 	captures []*fishingpb.FishingCaptureBroadcast,
 	emotes []*fishingpb.FishingEmoteBroadcast,
 	raceUpd *fishingpb.FishingRaceBroadcast,
+	tournamentUpd *fishingpb.FishingTournamentBroadcast,
 ) {
 	if len(r.fishes) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	// Pick primary target: prioritize Boss (triggers 2+ player Co-op Focus Combo!), otherwise highest-multiplier non-bounty fish
 	var targetFish *fishRecord
@@ -181,7 +186,7 @@ func (r *Room) tickBotsLocked(nowMs uint64, deterministic bool) (
 		}
 	}
 	if targetFish == nil {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 
 	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
@@ -289,6 +294,11 @@ func (r *Room) tickBotsLocked(nowMs uint64, deterministic bool) (
 				if upd := r.addRaceScoreLocked(i, targetFish.species.Multiplier, nowMs); upd != nil {
 					raceUpd = upd
 				}
+				if r.tournament != nil {
+					if tUpd := r.addTournamentScoreLocked(i, targetFish.species.Multiplier*10, nowMs); tUpd != nil {
+						tournamentUpd = tUpd
+					}
+				}
 				if !deterministic && r.rng.Intn(100) < 20 {
 					emotes = append(emotes, &fishingpb.FishingEmoteBroadcast{
 						RoomId: r.id, SeatIndex: i, PlayerId: seat.playerID, DisplayName: seat.displayName,
@@ -299,7 +309,7 @@ func (r *Room) tickBotsLocked(nowMs uint64, deterministic bool) (
 			}
 		}
 	}
-	return fires, captures, emotes, raceUpd
+	return fires, captures, emotes, raceUpd, tournamentUpd
 }
 
 // EnsureTableBotsNow reconciles AI companion seats for roomID immediately (used by tests & solo-room fill).
@@ -334,7 +344,7 @@ func (m *Manager) TickBotsNow(roomID uint64) int {
 	}
 	nowMs := m.nowMs()
 	r.mu.Lock()
-	fires, caps, emotes, raceUpd := r.tickBotsLocked(nowMs, m.Deterministic)
+	fires, caps, emotes, raceUpd, tUpd := r.tickBotsLocked(nowMs, m.Deterministic)
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 	for _, f := range fires {
@@ -348,6 +358,9 @@ func (m *Manager) TickBotsNow(roomID uint64) int {
 	}
 	if raceUpd != nil {
 		broadcast(targets, raceUpd)
+	}
+	if tUpd != nil {
+		broadcast(targets, tUpd)
 	}
 	return len(fires)
 }
@@ -367,6 +380,10 @@ func (m *Manager) CreditLiveSeatCoins(playerID uint64, deltaCoins int64) bool {
 	nowMs := m.nowMs()
 	for _, r := range rooms {
 		r.mu.Lock()
+		if r.tournament != nil {
+			r.mu.Unlock()
+			continue
+		}
 		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 			if r.seats[i].occupied && !r.seats[i].isBot && r.seats[i].playerID == playerID {
 				r.seats[i].coins += deltaCoins

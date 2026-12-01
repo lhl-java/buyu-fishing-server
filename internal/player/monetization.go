@@ -129,6 +129,17 @@ var CosmeticCatalog = []CosmeticItem{
 		BadgeText:   "八方来财",
 	},
 	{
+		ID:          "cos_title_fishing_sage",
+		Slot:        "title",
+		Title:       "赛事荣耀称号 · 灵海渔圣",
+		Description: "公平晋级大奖赛夺冠或晋升「灵海渔圣」段位免费解锁，亦可用灵贝直接兑换",
+		IconID:      "icons/tournament-v1/tournament-cup-emblem",
+		Currency:    "shells",
+		Price:       60,
+		StatBonus:   "0 数值加成（纯外观荣耀）",
+		BadgeText:   "灵海渔圣",
+	},
+	{
 		ID:          "cos_trail_gold_jade",
 		Slot:        "cannon_aura",
 		Title:       "玉金流光炮台光环",

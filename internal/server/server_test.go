@@ -950,3 +950,141 @@ func TestEthicalMonetizationZeroP2WAndAdFreePass(t *testing.T) {
 		t.Fatalf("unlock PC DLC failed: %+v", dlc)
 	}
 }
+
+func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Verify Tournament Catalog exposes all 3 fair cups & 6 non-demoting career tiers
+	catResp, err := http.Get(baseURL + "/api/tournament/catalog")
+	if err != nil || catResp.StatusCode != 200 {
+		t.Fatalf("tournament catalog GET failed: %v", err)
+	}
+	var catBody map[string]any
+	_ = json.NewDecoder(catResp.Body).Decode(&catBody)
+	_ = catResp.Body.Close()
+	tCat := catBody["tournament"].(map[string]any)
+	if len(tCat["cups"].([]any)) != 3 || len(tCat["tiers"].([]any)) != 6 {
+		t.Fatalf("unexpected tournament catalog counts: %+v", tCat)
+	}
+
+	// 2. Enroll human player 50001 in "cup_fortune_grand" (500 coin entry, 3 rounds, fair 10,000 chips!)
+	p0 := sv.Store().GetOrCreate(50001, "锦标赛冠军手", 6)
+	initialWallet := p0.Coins // 20,000
+
+	joinRaw := postJSON(t, baseURL+"/api/tournament/join", map[string]any{
+		"player_id": 50001, "display_name": "锦标赛冠军手", "portrait_index": 6, "cup_id": "cup_fortune_grand",
+	})
+	if joinRaw["code"].(float64) != 0 || joinRaw["tournament_id"].(float64) == 0 {
+		t.Fatalf("tournament join failed: %+v", joinRaw)
+	}
+	roomID := uint64(joinRaw["room_id"].(float64))
+	wsPort := uint32(joinRaw["battle_ws_port"].(float64))
+	payloadBytes, _ := base64.StdEncoding.DecodeString(joinRaw["ticket_payload"].(string))
+	sigBytes, _ := base64.StdEncoding.DecodeString(joinRaw["ticket_signature"].(string))
+
+	// Entry fee (500) deducted from main wallet; room must NOT appear in casual room list!
+	if sv.Store().GetOrCreate(50001, "", 0).Coins != initialWallet-500 {
+		t.Fatalf("expected entry fee 500 deducted from main wallet")
+	}
+	if len(sv.Manager().ListRooms(0)) != 0 {
+		t.Fatalf("tournament rooms must be isolated from casual room list")
+	}
+
+	// 3. Connect WS -> snapshot has 4 fair seats (human + 3 AI rivals), 10,000 fair chips, Round 1/3
+	ws := dialWS(t, fmt.Sprintf("127.0.0.1:%d", wsPort))
+	defer ws.conn.Close()
+	ws.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: roomID, PlayerId: 50001, DisplayName: "锦标赛冠军手", PortraitIndex: 6,
+		TicketPayload: payloadBytes, TicketSignature: sigBytes,
+	})
+	fv := ws.readFrame(t)
+	var verify fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv.Payload, &verify)
+	if !verify.Success || verify.Snapshot.ActiveTournament == nil {
+		t.Fatalf("expected ActiveTournament in snapshot: %+v", &verify)
+	}
+	if len(verify.Snapshot.Seats) != 4 || verify.Snapshot.Seats[0].Coins != 10000 {
+		t.Fatalf("expected 4 seats with 10000 fair chips, got %d seats coins=%d", len(verify.Snapshot.Seats), verify.Snapshot.Seats[0].Coins)
+	}
+	if verify.Snapshot.ActiveTournament.RoundIndex != 1 || verify.Snapshot.ActiveTournament.TotalRounds != 3 || verify.Snapshot.ActiveTournament.AdvanceCutoff != 2 {
+		t.Fatalf("unexpected Round 1 state: %+v", verify.Snapshot.ActiveTournament)
+	}
+
+	// 4. Score points in Round 1 by firing & capturing a fish -> verify TournamentScore updates!
+	fish1 := verify.Snapshot.Fishes[0]
+	ws.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: fish1.FishId})
+	ff1 := ws.readFrame(t)
+	var fire1 fishingpb.FishingFireBroadcast
+	_ = proto.Unmarshal(ff1.Payload, &fire1)
+	ws.sendProto(t, &fishingpb.FishingHitRequest{BulletId: fire1.BulletId, FishId: fish1.FishId})
+	_ = ws.readFrame(t) // CaptureBroadcast
+	ft1 := ws.readFrame(t)
+	var tScore1 fishingpb.FishingTournamentBroadcast
+	_ = proto.Unmarshal(ft1.Payload, &tScore1)
+	if tScore1.Tournament.Standings[0].PlayerId != 50001 || tScore1.Tournament.Standings[0].Score == 0 {
+		t.Fatalf("expected P1 to lead Round 1 after capture, got %+v", tScore1.Tournament.Standings)
+	}
+
+	// 5. Settle Round 1 (4进2) -> P1 qualifies & escalates to Round 2 (半决赛 · 玄渊深海)!
+	adv1 := sv.Manager().AdvanceTournamentRoundNow(roomID)
+	if adv1 == nil || adv1.Tournament.Phase != fishingpb.TournamentPhase_TOURNAMENT_PHASE_ROUND_ADVANCE ||
+		adv1.Tournament.RoundIndex != 2 || adv1.Tournament.SeaZone != fishingpb.FishingSeaZone_SEA_DEEP {
+		t.Fatalf("expected Round 1 -> Round 2 (SEA_DEEP) advancement, got %+v", adv1)
+	}
+
+	// 6. Settle Round 2 (4进2) -> P1 leads via carryover seed & escalates to Round 3 (巅峰决赛 · 东海龙宫)!
+	adv2 := sv.Manager().AdvanceTournamentRoundNow(roomID)
+	if adv2 == nil || adv2.Tournament.Phase != fishingpb.TournamentPhase_TOURNAMENT_PHASE_ROUND_ADVANCE ||
+		adv2.Tournament.RoundIndex != 3 || adv2.Tournament.SeaZone != fishingpb.FishingSeaZone_SEA_PALACE {
+		t.Fatalf("expected Round 2 -> Round 3 (SEA_PALACE) advancement, got %+v", adv2)
+	}
+
+	// 7. Settle Round 3 Final -> P1 wins Championship, gets +20,000 coins, +250 tier points -> promoted to Tier 1 ("碧波钓客") + "灵海渔圣" title!
+	fin := sv.Manager().AdvanceTournamentRoundNow(roomID)
+	if fin == nil || fin.Tournament.Phase != fishingpb.TournamentPhase_TOURNAMENT_PHASE_FINISHED ||
+		fin.Tournament.Standings[0].PlayerId != 50001 || fin.Tournament.Standings[0].RewardCoins != 20000 {
+		t.Fatalf("expected P1 Grand Champion finish, got %+v", fin)
+	}
+
+	afterProf := sv.Store().GetOrCreate(50001, "", 0)
+	if afterProf.TournamentWins != 1 || afterProf.TournamentPoints != 250 || afterProf.TournamentTier != 1 || afterProf.TournamentTierName != "碧波钓客" {
+		t.Fatalf("expected permanent tier promotion to Tier 1 (250 pts, 1 win), got %+v", afterProf)
+	}
+	// Wallet = 20000 - 500 (entry) + 20000 (champion) + 3000 (Tier 1 promotion gift) = 42500!
+	if afterProf.Coins != 42500 {
+		t.Fatalf("expected main wallet=42500 (unaffected by free 10000 tournament chips), got %d", afterProf.Coins)
+	}
+	hasSageTitle := false
+	for _, cid := range afterProf.OwnedCosmetics {
+		if cid == "cos_title_fishing_sage" {
+			hasSageTitle = true
+		}
+	}
+	if !hasSageTitle {
+		t.Fatalf("expected champion to unlock pure cosmetic title cos_title_fishing_sage")
+	}
+
+	// 8. Verify Tournament Ranking endpoint returns P1 at #1 with 250 points
+	rankResp, err := http.Get(baseURL + "/api/ranking?tab=tournament")
+	if err != nil || rankResp.StatusCode != 200 {
+		t.Fatalf("tournament ranking GET failed: %v", err)
+	}
+	var rankBody map[string]any
+	_ = json.NewDecoder(rankResp.Body).Decode(&rankBody)
+	_ = rankResp.Body.Close()
+	entries := rankBody["entries"].([]any)
+	if len(entries) == 0 || uint64(entries[0].(map[string]any)["score"].(float64)) != 250 {
+		t.Fatalf("expected P1 at #1 on tournament ranking with 250 pts, got %+v", entries)
+	}
+}

@@ -137,6 +137,14 @@ type Profile struct {
 	TravelPassDeluxeClaimed []int             `json:"travel_pass_deluxe_claimed"`
 	VoluntaryAdDay          string            `json:"voluntary_ad_day,omitempty"`
 	VoluntaryAdClaimsToday  int               `json:"voluntary_ad_claims_today"`
+
+	// Fair Multi-Round Tournament & Permanent Non-Demoting Career Tier
+	TournamentPoints    uint32 `json:"tournament_points"`
+	TournamentTier      int    `json:"tournament_tier"`
+	TournamentTierName  string `json:"tournament_tier_name"`
+	TournamentWins      uint32 `json:"tournament_wins"`
+	TournamentPlayed    uint32 `json:"tournament_played"`
+	BestTournamentRound uint32 `json:"best_tournament_round"`
 }
 
 type OnlinePresence struct {
@@ -287,6 +295,7 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 		Entitlements:            make(map[string]bool),
 		TravelPassFreeClaimed:   []int{},
 		TravelPassDeluxeClaimed: []int{},
+		TournamentTierName:      TournamentTierTable[0].Name,
 	}
 	s.players[playerID] = p
 	s.persistLocked()
@@ -301,6 +310,7 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 		p = s.newDefaultProfileLocked(playerID, name, portrait)
 	} else {
 		ensureMonetizationFieldsLocked(p)
+		ensureTournamentProfileLocked(p)
 		if name != "" && p.DisplayName == "" {
 			p.DisplayName = name
 		}
@@ -859,6 +869,8 @@ func (s *Store) Ranking(tab string, limit int) []RankEntry {
 			score = int64(p.TotalCaught)
 		case "biggest":
 			score = p.BiggestCatch
+		case "tournament":
+			score = int64(p.TournamentPoints)
 		default:
 			score = p.Coins
 		}

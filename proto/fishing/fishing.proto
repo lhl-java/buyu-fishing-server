@@ -52,6 +52,7 @@ enum FishingMsgId {
   MSG_FISHING_RED_PACKET_CLAIM_REQ  = 50043;
   MSG_FISHING_RED_PACKET_CLAIM_RESP = 50044;
   MSG_FISHING_RACE_UPDATE           = 50045;
+  MSG_FISHING_TOURNAMENT_UPDATE     = 50046;
 }
 
 enum FishSpecialTag {
@@ -207,6 +208,8 @@ message FishingTableSnapshot {
   // Multiplayer social visual sharing: any seated teammate owning a room theme shares it with the whole 4-player table (0 stat bonus)
   string shared_room_theme_id    = 12;
   string shared_room_theme_owner = 13;
+  // Fair multi-round elimination tournament state (null/empty for casual rooms)
+  FishingTournamentState active_tournament = 14;
 }
 
 message FishingSeatUpdate {
@@ -498,4 +501,49 @@ message FishingRaceBroadcast {
   FishingRaceState race    = 2;
   bool finished            = 3;
   uint64 server_time_ms    = 4;
+}
+
+enum TournamentPhase {
+  TOURNAMENT_PHASE_NONE          = 0;
+  TOURNAMENT_PHASE_IN_ROUND      = 1; // Active timed round
+  TOURNAMENT_PHASE_ROUND_ADVANCE = 2; // Top-N qualified and escalated into next sea zone
+  TOURNAMENT_PHASE_ELIMINATED    = 3; // Finished below advance cutoff; consolation reward granted
+  TOURNAMENT_PHASE_FINISHED      = 4; // Final round podium settled & permanent tier points awarded
+}
+
+message TournamentStandingEntry {
+  uint32 rank            = 1; // 1..4
+  uint32 seat_index      = 2;
+  uint64 player_id       = 3;
+  string display_name    = 4;
+  uint32 portrait_index  = 5;
+  uint32 score           = 6;
+  bool qualified         = 7;
+  bool eliminated        = 8;
+  int64 reward_coins     = 9;
+  uint32 reward_shards   = 10;
+  uint32 reward_shells   = 11;
+  uint32 reward_tier_pts = 12;
+}
+
+message FishingTournamentState {
+  uint64 tournament_id     = 1;
+  string cup_id            = 2;
+  string cup_title         = 3;
+  uint32 round_index       = 4; // 1..total_rounds
+  uint32 total_rounds      = 5; // 3
+  string round_title       = 6;
+  FishingSeaZone sea_zone  = 7;
+  uint32 advance_cutoff    = 8; // Top K advance (2 for rounds 1-2, 1 for final champion)
+  uint64 round_started_ms  = 9;
+  uint64 round_ends_ms     = 10;
+  TournamentPhase phase    = 11;
+  string headline          = 12;
+  repeated TournamentStandingEntry standings = 13;
+}
+
+message FishingTournamentBroadcast {
+  uint64 room_id                    = 1;
+  FishingTournamentState tournament = 2;
+  uint64 server_time_ms             = 3;
 }
