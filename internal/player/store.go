@@ -114,9 +114,11 @@ type Profile struct {
 	TotalShots     uint32                        `json:"total_shots"`
 	BossKills      uint32                        `json:"boss_kills"`
 	SkillCasts     uint32                        `json:"skill_casts"`
-	BiggestCatch   int64                         `json:"biggest_catch"`
-	SignInDaysDone int                           `json:"signin_days_done"`
-	Cannons        []CannonState                 `json:"cannons"`
+	BiggestCatch      int64                         `json:"biggest_catch"`
+	SignInDaysDone    int                           `json:"signin_days_done"`
+	ReliefDay         string                        `json:"relief_day,omitempty"`
+	ReliefClaimsToday int                           `json:"relief_claims_today"`
+	Cannons           []CannonState                 `json:"cannons"`
 	Bag            map[string]uint32             `json:"bag"`
 	Encyclopedia   map[uint32]*EncyclopediaEntry `json:"encyclopedia"`
 	DailyTasks     []TaskProgress                `json:"daily_tasks"`
@@ -859,6 +861,38 @@ func (s *Store) Ranking(tab string, limit int) []RankEntry {
 		list[i].Rank = i + 1
 	}
 	return list
+}
+
+const (
+	DailyReliefLimit      = 3
+	DailyReliefGrantCoins = int64(3000)
+	ReliefThresholdCoins  = int64(500)
+)
+
+// ClaimDailyRelief grants free subsidy coins (up to 3x/day) when player coins drop below 500.
+func (s *Store) ClaimDailyRelief(playerID uint64) (Profile, int64, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, ok := s.players[playerID]
+	if !ok {
+		p = s.newDefaultProfileLocked(playerID, "", 0)
+		s.players[playerID] = p
+	}
+	today := time.Now().Format("2006-01-02")
+	if p.ReliefDay != today {
+		p.ReliefDay = today
+		p.ReliefClaimsToday = 0
+	}
+	if p.Coins >= ReliefThresholdCoins {
+		return cloneProfile(p), 0, DailyReliefLimit - p.ReliefClaimsToday, fmt.Errorf("当前灵币充足（≥%d），无需领取救济金", ReliefThresholdCoins)
+	}
+	if p.ReliefClaimsToday >= DailyReliefLimit {
+		return cloneProfile(p), 0, 0, fmt.Errorf("今日 %d 次免费灵泉救济金已领完，明日刷新或可打开背包钱袋", DailyReliefLimit)
+	}
+	p.ReliefClaimsToday++
+	p.Coins += DailyReliefGrantCoins
+	s.persistLocked()
+	return cloneProfile(p), DailyReliefGrantCoins, DailyReliefLimit - p.ReliefClaimsToday, nil
 }
 
 func cloneProfile(p *Profile) Profile {

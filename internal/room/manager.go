@@ -102,6 +102,7 @@ type seatRecord struct {
 	shellsGained   uint32
 	totalCaught    uint32
 	swordReady     bool
+	isBot          bool
 	catches        map[uint32]*catchBucket
 	sender         Sender
 }
@@ -148,6 +149,7 @@ type Room struct {
 	nextWheelID     uint64
 	nextRedPacketID uint64
 	nextRaceID      uint64
+	nextBotSeq      uint64
 }
 
 type Manager struct {
@@ -210,7 +212,7 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 		r.mu.Lock()
 		occ := 0
 		for i := 0; i < MaxSeatsPerRoom; i++ {
-			if r.seats[i].occupied {
+			if r.seats[i].occupied && !r.seats[i].isBot {
 				occ++
 			}
 		}
@@ -275,6 +277,10 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 
 	if chosen == nil && req.PreferredRoomId != 0 {
 		if r, exists := m.rooms[req.PreferredRoomId]; exists {
+			nowMs := m.nowMs()
+			var evictedUpd *fishingpb.FishingSeatUpdate
+			var evictedBond *fishingpb.FishingFactionBondUpdate
+			var targets []Sender
 			r.mu.Lock()
 			for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 				if !r.seats[i].occupied {
@@ -284,15 +290,37 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 					break
 				}
 			}
+			if chosen == nil {
+				if idx, ok := func() (uint32, bool) {
+					eIdx, eOk, sUpd, bUpd := r.evictOneBotLocked(nowMs)
+					evictedUpd, evictedBond = sUpd, bUpd
+					return eIdx, eOk
+				}(); ok {
+					chosen = r
+					seatIdx = idx
+					r.reserveSeatLocked(idx, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
+					targets = r.allSendersLocked()
+				}
+			}
 			r.mu.Unlock()
+			if evictedUpd != nil {
+				broadcast(targets, evictedUpd)
+			}
+			if evictedBond != nil {
+				broadcast(targets, evictedBond)
+			}
 		}
 	}
 
 	if chosen == nil {
+		nowMs := m.nowMs()
 		for _, r := range m.rooms {
 			if r.seaCfg.Zone != seaZone {
 				continue
 			}
+			var evictedUpd *fishingpb.FishingSeatUpdate
+			var evictedBond *fishingpb.FishingFactionBondUpdate
+			var targets []Sender
 			r.mu.Lock()
 			for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 				if !r.seats[i].occupied {
@@ -302,7 +330,25 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 					break
 				}
 			}
+			if chosen == nil {
+				if idx, ok := func() (uint32, bool) {
+					eIdx, eOk, sUpd, bUpd := r.evictOneBotLocked(nowMs)
+					evictedUpd, evictedBond = sUpd, bUpd
+					return eIdx, eOk
+				}(); ok {
+					chosen = r
+					seatIdx = idx
+					r.reserveSeatLocked(idx, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
+					targets = r.allSendersLocked()
+				}
+			}
 			r.mu.Unlock()
+			if evictedUpd != nil {
+				broadcast(targets, evictedUpd)
+			}
+			if evictedBond != nil {
+				broadcast(targets, evictedBond)
+			}
 			if chosen != nil {
 				break
 			}
@@ -473,6 +519,10 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	seat.sender = sender
 	seat.online = true
 	seaZone := uint32(r.seaCfg.Zone)
+	var botEvicts []*fishingpb.FishingSeatUpdate
+	if humans, bots := r.countSeatsLocked(); humans >= 2 && bots > 0 {
+		botEvicts, _ = r.reconcileBotsLocked(nowMs)
+	}
 	bondUpdate := r.recomputeBondLocked(nowMs)
 	snapshot := r.buildSnapshotLocked(nowMs)
 	update := &fishingpb.FishingSeatUpdate{
@@ -486,6 +536,9 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	r.mu.Unlock()
 
 	m.store.SetPresence(playerID, true, seaZone, roomID)
+	for _, be := range botEvicts {
+		broadcast(others, be)
+	}
 	broadcast(others, update)
 	if bondUpdate != nil {
 		broadcast(others, bondUpdate)
@@ -541,6 +594,9 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		seat.occupied = false
 		seat.playerID = 0
 		seat.swordReady = false
+	}
+	if humans, bots := r.countSeatsLocked(); humans == 0 && bots > 0 {
+		_, _ = r.reconcileBotsLocked(nowMs)
 	}
 	bondUpdate := r.recomputeBondLocked(nowMs)
 	update := &fishingpb.FishingSeatUpdate{
@@ -815,9 +871,11 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 					DropShards:  shards,
 					IsKiller:    isKiller,
 				})
-				bossMails = append(bossMails, bossMailNotice{
-					playerID: sr.playerID, coins: share / 10, shards: 3, isKiller: isKiller,
-				})
+				if !sr.isBot {
+					bossMails = append(bossMails, bossMailNotice{
+						playerID: sr.playerID, coins: share / 10, shards: 3, isKiller: isKiller,
+					})
+				}
 			}
 			delete(r.fishes, req.FishId)
 		}
@@ -1388,9 +1446,22 @@ func (m *Manager) tickAllRooms() {
 		var bountyNotify *fishingpb.FishingBountyNotify
 		var bossAttack *fishingpb.FishingBossAttackBroadcast
 		var raceUpdate *fishingpb.FishingRaceBroadcast
+		var botSeatUpds []*fishingpb.FishingSeatUpdate
+		var botBondUpd *fishingpb.FishingFactionBondUpdate
+		var botFires []*fishingpb.FishingFireBroadcast
+		var botCaps []*fishingpb.FishingCaptureBroadcast
+		var botEmotes []*fishingpb.FishingEmoteBroadcast
 		var raceWinPid uint64
 		var raceWinTotal int64
 		var raceWinShards uint32
+
+		// Cold-start AI table companions: auto-fill 1..2 bots for solo human rooms and tick their shots
+		botSeatUpds, botBondUpd = r.reconcileBotsLocked(nowMs)
+		var botRaceUpd *fishingpb.FishingRaceBroadcast
+		botFires, botCaps, botEmotes, botRaceUpd = r.tickBotsLocked(nowMs, false)
+		if botRaceUpd != nil {
+			raceUpdate = botRaceUpd
+		}
 
 		// Check 60s Fishing Race completion
 		if r.activeRace != nil && r.activeRace.Active && nowMs >= r.activeRace.EndsAtMs {
@@ -1458,6 +1529,21 @@ func (m *Manager) tickAllRooms() {
 		}
 
 		if len(targets) > 0 {
+			for _, su := range botSeatUpds {
+				broadcast(targets, su)
+			}
+			if botBondUpd != nil {
+				broadcast(targets, botBondUpd)
+			}
+			for _, bf := range botFires {
+				broadcast(targets, bf)
+			}
+			for _, bc := range botCaps {
+				broadcast(targets, bc)
+			}
+			for _, be := range botEmotes {
+				broadcast(targets, be)
+			}
 			if bossAttack != nil {
 				broadcast(targets, bossAttack)
 			}

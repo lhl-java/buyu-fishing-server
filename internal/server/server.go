@@ -87,6 +87,7 @@ func (s *Server) Start() error {
 	// Full Meta-Game APIs backing all 31 UI screens across PC/Android/iOS/WebGL/WeChat
 	httpMux.HandleFunc("/api/player/login", s.handlePlayerLogin)
 	httpMux.HandleFunc("/api/player/profile", s.handleProfileUpdate)
+	httpMux.HandleFunc("/api/player/relief", s.handleReliefClaim)
 	httpMux.HandleFunc("/api/cannon/unlock", s.handleCannonUnlock)
 	httpMux.HandleFunc("/api/cannon/upgrade", s.handleCannonUpgrade)
 	httpMux.HandleFunc("/api/bag/use", s.handleBagUse)
@@ -212,6 +213,30 @@ func (s *Server) handleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleReliefClaim(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid player_id"})
+		return
+	}
+	prof, granted, rem, err := s.store.ClaimDailyRelief(req.PlayerID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error(), "remaining_today": rem, "profile": prof})
+		return
+	}
+	// Immediately sync relief coins into player's live table seat if currently seated!
+	s.manager.CreditLiveSeatCoins(req.PlayerID, granted)
+	writeJSON(w, map[string]any{
+		"code":            0,
+		"granted_coins":   granted,
+		"remaining_today": rem,
+		"message":         fmt.Sprintf("已领取仙港灵泉救济金 +%d 灵币！（今日剩余 %d 次）", granted, rem),
+		"profile":         prof,
+	})
 }
 
 func (s *Server) handleCannonUnlock(w http.ResponseWriter, r *http.Request) {

@@ -685,3 +685,141 @@ func TestXuanmingHTTPBridgeAndTicketReissue(t *testing.T) {
 		t.Fatalf("duplicate idempotent commit should return original 88877, got %v %d", err, dupBal2)
 	}
 }
+
+func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
+	ledger := platform.NewMemoryBridge(200) // Start solo human with low coins (200 < 500) to also test daily relief!
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+		Platform:   ledger,
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Solo player (equipped Guan Yu, portrait 6 -> Three Kingdoms) joins room
+	postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 30001, "display_name": "独行武圣", "portrait_index": 6})
+	sv.Store().SyncCoins(30001, 200)
+
+	j1 := joinSeaHTTP(t, baseURL, 30001, "独行武圣", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
+	ws1 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j1.BattleWSPort))
+	defer ws1.conn.Close()
+	p1, _ := base64.StdEncoding.DecodeString(j1.TicketPayload)
+	s1, _ := base64.StdEncoding.DecodeString(j1.TicketSignature)
+	ws1.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j1.RoomID, PlayerId: 30001, DisplayName: "独行武圣", PortraitIndex: 6,
+		TicketPayload: p1, TicketSignature: s1,
+	})
+	_ = ws1.readFrame(t) // VerifyResp
+
+	// 2. Cold-start AI bots auto-fill 2 seats -> first bot matches Three Kingdoms -> 三国齐心 bond activates!
+	botUpdates := sv.Manager().EnsureTableBotsNow(j1.RoomID)
+	if len(botUpdates) != 2 {
+		t.Fatalf("expected 2 AI companions to fill solo room, got %d", len(botUpdates))
+	}
+	_ = ws1.readFrame(t) // Bot seat 1 SeatUpdate
+	_ = ws1.readFrame(t) // Bot seat 2 SeatUpdate
+	fBond := ws1.readFrame(t)
+	if fBond.TypeName != "fishing.FishingFactionBondUpdate" {
+		t.Fatalf("expected Three-Kingdoms bond activation with AI companion, got %s", fBond.TypeName)
+	}
+	var bondUpd fishingpb.FishingFactionBondUpdate
+	_ = proto.Unmarshal(fBond.Payload, &bondUpd)
+	if bondUpd.Bond.BondType != fishingpb.FactionBondType_FACTION_BOND_THREE_KINGDOMS || bondUpd.Bond.MemberCount < 2 {
+		t.Fatalf("expected THREE_KINGDOMS bond >=2, got %+v", bondUpd.Bond)
+	}
+
+	// Verify room list still reports only 1 human occupied (never marks bot-assisted table as full!)
+	roomsResp, err := http.Get(baseURL + "/api/fishing/rooms?sea_zone=1")
+	if err != nil {
+		t.Fatalf("list rooms failed: %v", err)
+	}
+	var roomsPayload struct {
+		Rooms []struct {
+			RoomID        uint64 `json:"room_id"`
+			OccupiedSeats int    `json:"occupied_seats"`
+		} `json:"rooms"`
+	}
+	_ = json.NewDecoder(roomsResp.Body).Decode(&roomsPayload)
+	_ = roomsResp.Body.Close()
+	if len(roomsPayload.Rooms) == 0 || roomsPayload.Rooms[0].OccupiedSeats != 1 {
+		t.Fatalf("expected room list OccupiedSeats=1 (excluding bots), got %+v", roomsPayload.Rooms)
+	}
+
+	// 3. Bots tick -> fire at fish & broadcast Fire + Capture to human!
+	fired := sv.Manager().TickBotsNow(j1.RoomID)
+	if fired == 0 {
+		t.Fatalf("expected AI companions to fire at fishes")
+	}
+	fBotFire := ws1.readFrame(t)
+	if fBotFire.TypeName != "fishing.FishingFireBroadcast" {
+		t.Fatalf("expected bot FishingFireBroadcast, got %s", fBotFire.TypeName)
+	}
+	// Drain remaining bot capture frame(s)
+	fBotCap := ws1.readFrame(t)
+	if fBotCap.TypeName != "fishing.FishingCaptureBroadcast" {
+		t.Fatalf("expected bot FishingCaptureBroadcast, got %s", fBotCap.TypeName)
+	}
+
+	// 4. Daily Coin Relief: solo player (200 coins < 500) claims +3000 relief -> updates store AND live seat!
+	rel1 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001})
+	if rel1["code"].(float64) != 0 || rel1["granted_coins"].(float64) != 3000 || rel1["remaining_today"].(float64) != 2 {
+		t.Fatalf("expected +3000 relief with 2 remaining, got %+v", rel1)
+	}
+	fLiveCredit := ws1.readFrame(t)
+	if fLiveCredit.TypeName != "fishing.FishingSeatUpdate" {
+		t.Fatalf("expected live seat coin credit SeatUpdate after relief, got %s", fLiveCredit.TypeName)
+	}
+	var seatCredit fishingpb.FishingSeatUpdate
+	_ = proto.Unmarshal(fLiveCredit.Payload, &seatCredit)
+	if seatCredit.Seat.Coins != 3200 {
+		t.Fatalf("expected live seat coins=3200 after +3000 relief, got %d", seatCredit.Seat.Coins)
+	}
+	// Attempting relief again while coins=3200 (>=500) is cleanly rejected!
+	relDenied := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001})
+	if relDenied["code"].(float64) == 0 {
+		t.Fatalf("expected relief rejection when coins >= 500, got %+v", relDenied)
+	}
+	// Verify daily limit (3x/day): drop coins to 0 twice more -> 2nd & 3rd succeed, 4th rejected!
+	sv.Store().SyncCoins(30001, 0)
+	if r2 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r2["code"].(float64) != 0 {
+		t.Fatalf("expected 2nd daily relief to succeed: %+v", r2)
+	}
+	_ = ws1.readFrame(t)
+	sv.Store().SyncCoins(30001, 0)
+	if r3 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r3["code"].(float64) != 0 || r3["remaining_today"].(float64) != 0 {
+		t.Fatalf("expected 3rd daily relief to succeed with 0 left: %+v", r3)
+	}
+	_ = ws1.readFrame(t)
+	sv.Store().SyncCoins(30001, 0)
+	if r4 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r4["code"].(float64) == 0 {
+		t.Fatalf("expected 4th daily relief to be rejected: %+v", r4)
+	}
+
+	// 5. Real 2nd human joins the same room -> bots IMMEDIATELY yield seats & depart!
+	j2 := joinSeaHTTP(t, baseURL, 30002, "真人道友", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
+	ws2 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j2.BattleWSPort))
+	defer ws2.conn.Close()
+	p2, _ := base64.StdEncoding.DecodeString(j2.TicketPayload)
+	s2, _ := base64.StdEncoding.DecodeString(j2.TicketSignature)
+	ws2.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j2.RoomID, PlayerId: 30002, DisplayName: "真人道友",
+		TicketPayload: p2, TicketSignature: s2,
+	})
+	fv2 := ws2.readFrame(t)
+	var v2 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv2.Payload, &v2)
+	if !v2.Success || len(v2.Snapshot.Seats) != 2 {
+		t.Fatalf("expected bots to yield immediately leaving exactly 2 human seats, got %d seats: %+v", len(v2.Snapshot.Seats), v2.Snapshot.Seats)
+	}
+	for _, s := range v2.Snapshot.Seats {
+		if s.PlayerId >= 900000000 {
+			t.Fatalf("found leftover bot seat %d after 2nd human joined!", s.PlayerId)
+		}
+	}
+}

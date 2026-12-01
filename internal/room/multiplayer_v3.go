@@ -481,7 +481,7 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 	}
 	occupiedCnt := 0
 	for i := 0; i < MaxSeatsPerRoom; i++ {
-		if r.seats[i].occupied {
+		if r.seats[i].occupied && !r.seats[i].isBot {
 			occupiedCnt++
 		}
 	}
@@ -574,7 +574,9 @@ func (r *Room) finishRaceLocked(nowMs uint64) (*fishingpb.FishingRaceBroadcast, 
 	leader := r.activeRace.LeaderSeatIndex
 	if leader >= 0 && int(leader) < MaxSeatsPerRoom && r.seats[leader].occupied {
 		sr := &r.seats[leader]
-		winPid = sr.playerID
+		if !sr.isBot {
+			winPid = sr.playerID
+		}
 		winCoins = int64(sr.cannonBet) * 40
 		if winCoins < 400 {
 			winCoins = 400
