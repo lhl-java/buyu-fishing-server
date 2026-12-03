@@ -970,6 +970,62 @@ func TestEthicalMonetizationZeroP2WAndAdFreePass(t *testing.T) {
 	}); dlc["code"].(float64) != 0 {
 		t.Fatalf("unlock PC DLC failed: %+v", dlc)
 	}
+
+	// 6. Verify WebGL/Mini-Game CORS OPTIONS preflight, combat_bonus == 0 invariant, JsonUtility flat arrays, discounted bundles & friend gifting!
+	optReq, _ := http.NewRequest(http.MethodOptions, baseURL+"/api/monetization/catalog", nil)
+	optResp, err := http.DefaultClient.Do(optReq)
+	if err != nil || optResp.StatusCode != http.StatusNoContent || optResp.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("expected CORS 204 preflight, got err=%v status=%v headers=%v", err, optResp, optResp.Header)
+	}
+	_ = optResp.Body.Close()
+
+	// Assert explicit combat_bonus == 0 on every cosmetic, bundle, and entitlement in JSON
+	for _, rawCos := range catalog["cosmetics"].([]any) {
+		if rawCos.(map[string]any)["combat_bonus"].(float64) != 0 {
+			t.Fatalf("cosmetic combat_bonus must be 0: %+v", rawCos)
+		}
+	}
+	bundles := catalog["bundles"].([]any)
+	if len(bundles) < 2 {
+		t.Fatalf("expected >=2 discounted cosmetic bundles, got %d", len(bundles))
+	}
+	for _, rawB := range bundles {
+		if rawB.(map[string]any)["combat_bonus"].(float64) != 0 {
+			t.Fatalf("bundle combat_bonus must be 0: %+v", rawB)
+		}
+	}
+	for _, rawE := range catalog["entitlements"].([]any) {
+		if rawE.(map[string]any)["combat_bonus"].(float64) != 0 {
+			t.Fatalf("entitlement combat_bonus must be 0: %+v", rawE)
+		}
+	}
+
+	// P40002 unlocked ad_free_forever (+60 jade), travel_pass_deluxe, dlc_classics_wardrobe (+80 jade) & already owns cos_trail_gold_jade.
+	// Buying bundle_spring_fortune_set (orig 270 jade, 20% off) should auto-prorate for the 2 missing items (60+120=180 * 80% = 144 jade)!
+	buyBundle := postJSON(t, baseURL+"/api/monetization/buy-bundle", map[string]any{
+		"player_id": 40002, "bundle_id": "bundle_spring_fortune_set",
+	})
+	if buyBundle["code"].(float64) != 0 || buyBundle["paid_price"].(float64) != 144 {
+		t.Fatalf("expected smart-prorated 20%% bundle purchase (144 jade), got %+v", buyBundle)
+	}
+	profMap := buyBundle["profile"].(map[string]any)
+	if len(profMap["bag_list"].([]any)) == 0 || len(profMap["equipped_cosmetic_list"].([]any)) == 0 ||
+		len(profMap["entitlement_list"].([]any)) < 3 || len(profMap["encyclopedia_list"].([]any)) == 0 {
+		t.Fatalf("expected non-empty Unity JsonUtility flat arrays on profile, got bag_list=%v equipped=%v ent=%v enc=%v",
+			profMap["bag_list"], profMap["equipped_cosmetic_list"], profMap["entitlement_list"], profMap["encyclopedia_list"])
+	}
+
+	// Friend Cosmetic Gifting: P40002 gifts 0-stat cos_frame_fortune_gold to new friend 40003!
+	giftRes := postJSON(t, baseURL+"/api/monetization/gift-cosmetic", map[string]any{
+		"sender_id": 40002, "recipient_id": 40003, "cosmetic_id": "cos_frame_fortune_gold", "greeting": "新春招财同桌爆金！",
+	})
+	if giftRes["code"].(float64) != 0 {
+		t.Fatalf("friend cosmetic gifting failed: %+v", giftRes)
+	}
+	recip := sv.Store().GetOrCreate(40003, "", 0)
+	if len(recip.OwnedCosmetics) != 1 || recip.OwnedCosmetics[0] != "cos_frame_fortune_gold" || len(recip.Mails) < 2 {
+		t.Fatalf("expected recipient 40003 to receive gifted cosmetic + gift mail, got owned=%v mails=%d", recip.OwnedCosmetics, len(recip.Mails))
+	}
 }
 
 func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {

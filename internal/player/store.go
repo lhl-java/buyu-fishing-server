@@ -101,6 +101,16 @@ type RankEntry struct {
 	Score         int64  `json:"score"`
 }
 
+type BagItemEntry struct {
+	ItemID string `json:"item_id"`
+	Count  uint32 `json:"count"`
+}
+
+type EquippedCosmeticEntry struct {
+	Slot       string `json:"slot"`
+	CosmeticID string `json:"cosmetic_id"`
+}
+
 type Profile struct {
 	PlayerID       uint64                        `json:"player_id"`
 	DisplayName    string                        `json:"display_name"`
@@ -120,7 +130,9 @@ type Profile struct {
 	ReliefClaimsToday int                           `json:"relief_claims_today"`
 	Cannons           []CannonState                 `json:"cannons"`
 	Bag            map[string]uint32             `json:"bag"`
+	BagList        []BagItemEntry                `json:"bag_list"` // Unity JsonUtility-compatible flat array
 	Encyclopedia   map[uint32]*EncyclopediaEntry `json:"encyclopedia"`
+	EncyclopediaList []*EncyclopediaEntry        `json:"encyclopedia_list"` // Unity JsonUtility-compatible flat array
 	DailyTasks     []TaskProgress                `json:"daily_tasks"`
 	Achievements   []TaskProgress                `json:"achievements"`
 	SignIn         []SignInDay                   `json:"signin"`
@@ -129,14 +141,16 @@ type Profile struct {
 	FriendIDs      []uint64                      `json:"friend_ids"`
 
 	// Tiered Ethical Monetization & Never-Expiring Travel Pass (0 Pay-to-Win)
-	OwnedCosmetics          []string          `json:"owned_cosmetics"`
-	EquippedCosmetics       map[string]string `json:"equipped_cosmetics"`
-	Entitlements            map[string]bool   `json:"entitlements"`
-	TravelPassXP            uint32            `json:"travel_pass_xp"`
-	TravelPassFreeClaimed   []int             `json:"travel_pass_free_claimed"`
-	TravelPassDeluxeClaimed []int             `json:"travel_pass_deluxe_claimed"`
-	VoluntaryAdDay          string            `json:"voluntary_ad_day,omitempty"`
-	VoluntaryAdClaimsToday  int               `json:"voluntary_ad_claims_today"`
+	OwnedCosmetics          []string                `json:"owned_cosmetics"`
+	EquippedCosmetics       map[string]string       `json:"equipped_cosmetics"`
+	EquippedCosmeticList    []EquippedCosmeticEntry `json:"equipped_cosmetic_list"` // Unity JsonUtility-compatible flat array
+	Entitlements            map[string]bool         `json:"entitlements"`
+	EntitlementList         []string                `json:"entitlement_list"` // Unity JsonUtility-compatible flat array
+	TravelPassXP            uint32                  `json:"travel_pass_xp"`
+	TravelPassFreeClaimed   []int                   `json:"travel_pass_free_claimed"`
+	TravelPassDeluxeClaimed []int                   `json:"travel_pass_deluxe_claimed"`
+	VoluntaryAdDay          string                  `json:"voluntary_ad_day,omitempty"`
+	VoluntaryAdClaimsToday  int                     `json:"voluntary_ad_claims_today"`
 
 	// Fair Multi-Round Tournament & Permanent Non-Demoting Career Tier
 	TournamentPoints    uint32 `json:"tournament_points"`
@@ -932,5 +946,34 @@ func cloneProfile(p *Profile) Profile {
 	raw, _ := json.Marshal(p)
 	var cp Profile
 	_ = json.Unmarshal(raw, &cp)
+
+	// Populate deterministic flat arrays for Unity JsonUtility compatibility
+	cp.BagList = make([]BagItemEntry, 0, len(cp.Bag))
+	for k, v := range cp.Bag {
+		cp.BagList = append(cp.BagList, BagItemEntry{ItemID: k, Count: v})
+	}
+	sort.Slice(cp.BagList, func(i, j int) bool { return cp.BagList[i].ItemID < cp.BagList[j].ItemID })
+
+	cp.EncyclopediaList = make([]*EncyclopediaEntry, 0, len(cp.Encyclopedia))
+	for _, entry := range cp.Encyclopedia {
+		if entry != nil {
+			cp.EncyclopediaList = append(cp.EncyclopediaList, entry)
+		}
+	}
+	sort.Slice(cp.EncyclopediaList, func(i, j int) bool { return cp.EncyclopediaList[i].SpeciesIndex < cp.EncyclopediaList[j].SpeciesIndex })
+
+	cp.EquippedCosmeticList = make([]EquippedCosmeticEntry, 0, len(cp.EquippedCosmetics))
+	for slot, cid := range cp.EquippedCosmetics {
+		cp.EquippedCosmeticList = append(cp.EquippedCosmeticList, EquippedCosmeticEntry{Slot: slot, CosmeticID: cid})
+	}
+	sort.Slice(cp.EquippedCosmeticList, func(i, j int) bool { return cp.EquippedCosmeticList[i].Slot < cp.EquippedCosmeticList[j].Slot })
+
+	cp.EntitlementList = make([]string, 0, len(cp.Entitlements))
+	for eid, owned := range cp.Entitlements {
+		if owned {
+			cp.EntitlementList = append(cp.EntitlementList, eid)
+		}
+	}
+	sort.Strings(cp.EntitlementList)
 	return cp
 }

@@ -44,6 +44,9 @@ type Server struct {
 }
 
 func New(cfg Config) *Server {
+	if err := player.ValidateEthicalMonetizationInvariants(); err != nil {
+		panic(fmt.Sprintf("ethical monetization invariant check failed: %v", err))
+	}
 	if cfg.PublicHost == "" {
 		cfg.PublicHost = "127.0.0.1"
 	}
@@ -106,6 +109,8 @@ func (s *Server) Start() error {
 	// Tiered Ethical Monetization & Never-Expiring Travel Pass (0 Pay-to-Win)
 	httpMux.HandleFunc("/api/monetization/catalog", s.handleMonetizationCatalog)
 	httpMux.HandleFunc("/api/monetization/buy-cosmetic", s.handleMonetizationBuyCosmetic)
+	httpMux.HandleFunc("/api/monetization/buy-bundle", s.handleMonetizationBuyBundle)
+	httpMux.HandleFunc("/api/monetization/gift-cosmetic", s.handleMonetizationGiftCosmetic)
 	httpMux.HandleFunc("/api/monetization/equip-cosmetic", s.handleMonetizationEquipCosmetic)
 	httpMux.HandleFunc("/api/monetization/claim-pass", s.handleMonetizationClaimPass)
 	httpMux.HandleFunc("/api/monetization/voluntary-ad-reward", s.handleMonetizationVoluntaryAd)
@@ -155,8 +160,9 @@ func (s *Server) Close() {
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Internal-Key, X-Requested-With")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -443,6 +449,42 @@ func (s *Server) handleMonetizationBuyCosmetic(w http.ResponseWriter, r *http.Re
 		return
 	}
 	prof, msg, err := s.store.BuyCosmetic(req.PlayerID, req.CosmeticID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationBuyBundle(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		BundleID string `json:"bundle_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, paid, msg, err := s.store.BuyCosmeticBundle(req.PlayerID, req.BundleID)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "paid_price": paid, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationGiftCosmetic(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SenderID    uint64 `json:"sender_id"`
+		RecipientID uint64 `json:"recipient_id"`
+		CosmeticID  string `json:"cosmetic_id"`
+		Greeting    string `json:"greeting"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.SenderID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.GiftCosmetic(req.SenderID, req.RecipientID, req.CosmeticID, req.Greeting)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
