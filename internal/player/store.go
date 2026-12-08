@@ -152,6 +152,33 @@ type Profile struct {
 	VoluntaryAdDay          string                  `json:"voluntary_ad_day,omitempty"`
 	VoluntaryAdClaimsToday  int                     `json:"voluntary_ad_claims_today"`
 
+	// V2 Ethical Monetization: 5-Book Never-Expiring Bookshelf, 1h Trials, Light Card (0 daily check-in),
+	// Weekly Voluntary Ad Pool (35/week), Choice Box Quotas, Table Celebration Anti-AFK Weekly Cap, Gift Audit
+	ActiveTravelPassID          string                `json:"active_travel_pass_id,omitempty"`
+	TravelPassBookXP            map[string]uint32     `json:"travel_pass_book_xp,omitempty"`
+	TravelPassBookFreeClaimed   map[string][]int      `json:"travel_pass_book_free_claimed,omitempty"`
+	TravelPassBookDeluxeClaimed map[string][]int      `json:"travel_pass_book_deluxe_claimed,omitempty"`
+	TravelPassBookDeluxeOwned   map[string]bool       `json:"travel_pass_book_deluxe_owned,omitempty"`
+	TravelPassBookList          []TravelPassBookState `json:"travel_pass_book_list,omitempty"`
+
+	CosmeticTrialUsed           []string              `json:"cosmetic_trial_used,omitempty"`
+	ActiveCosmeticTrials        map[string]int64      `json:"active_cosmetic_trials,omitempty"`
+	ActiveTrialList             []ActiveCosmeticTrial `json:"active_trial_list,omitempty"`
+
+	LightCardExpiresAtMs        int64                 `json:"light_card_expires_at_ms,omitempty"`
+	LightCardTrialWeekStartMs   uint64                `json:"light_card_trial_week_start_ms,omitempty"`
+	LightCardTrialUsed          int                   `json:"light_card_trial_used,omitempty"`
+
+	ChoiceBoxBought             map[string]int        `json:"choice_box_bought,omitempty"`
+
+	VoluntaryAdWeekStartMs      uint64                `json:"voluntary_ad_week_start_ms,omitempty"`
+	VoluntaryAdClaimsThisWeek   int                   `json:"voluntary_ad_claims_this_week,omitempty"`
+
+	CelebrationRecvWeekStartMs  uint64                `json:"celebration_recv_week_start_ms,omitempty"`
+	CelebrationRecvCoinsWeek    int64                 `json:"celebration_recv_coins_week,omitempty"`
+
+	ReceivedGifts               []ReceivedGiftRecord  `json:"received_gifts,omitempty"`
+
 	// Fair Multi-Round Tournament & Permanent Non-Demoting Career Tier
 	TournamentPoints    uint32 `json:"tournament_points"`
 	TournamentTier      int    `json:"tournament_tier"`
@@ -159,6 +186,9 @@ type Profile struct {
 	TournamentWins      uint32 `json:"tournament_wins"`
 	TournamentPlayed    uint32 `json:"tournament_played"`
 	BestTournamentRound uint32 `json:"best_tournament_round"`
+
+	// Free single-slot 4-choose-1 Sea Seal (1..4, 0 Pay-to-Win)
+	EquippedSeaSeal uint32 `json:"equipped_sea_seal"`
 }
 
 type OnlinePresence struct {
@@ -172,7 +202,9 @@ type Store struct {
 	savePath   string
 	players    map[uint64]*Profile
 	presence   map[uint64]OnlinePresence
+	giftLog    map[string]GiftLedgerEntry
 	nextMailID atomic.Uint64
+	nextGiftID atomic.Uint64
 }
 
 var CannonNames = [6]string{"葫芦炮", "云纹炮", "莲华炮", "雷霆炮", "玄冰炮", "龙吟炮"}
@@ -202,8 +234,10 @@ func NewStore(savePath string) *Store {
 		savePath: savePath,
 		players:  make(map[uint64]*Profile),
 		presence: make(map[uint64]OnlinePresence),
+		giftLog:  make(map[string]GiftLedgerEntry),
 	}
 	s.nextMailID.Store(100)
+	s.nextGiftID.Store(1000)
 	if savePath != "" {
 		s.loadFromDisk()
 	}
@@ -304,12 +338,20 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 				SentAtSec: now, RewardCoins: 5000, RewardShards: 15, ItemID: "ice", ItemCount: 3,
 			},
 		},
-		OwnedCosmetics:          []string{},
-		EquippedCosmetics:       make(map[string]string),
-		Entitlements:            make(map[string]bool),
-		TravelPassFreeClaimed:   []int{},
-		TravelPassDeluxeClaimed: []int{},
-		TournamentTierName:      TournamentTierTable[0].Name,
+		OwnedCosmetics:              []string{},
+		EquippedCosmetics:           make(map[string]string),
+		Entitlements:                make(map[string]bool),
+		TravelPassFreeClaimed:       []int{},
+		TravelPassDeluxeClaimed:     []int{},
+		ActiveTravelPassID:          DefaultTravelPassBookID,
+		TravelPassBookXP:            make(map[string]uint32),
+		TravelPassBookFreeClaimed:   make(map[string][]int),
+		TravelPassBookDeluxeClaimed: make(map[string][]int),
+		TravelPassBookDeluxeOwned:   make(map[string]bool),
+		ActiveCosmeticTrials:        make(map[string]int64),
+		ChoiceBoxBought:             make(map[string]int),
+		TournamentTierName:          TournamentTierTable[0].Name,
+		EquippedSeaSeal:             1,
 	}
 	s.players[playerID] = p
 	s.persistLocked()
@@ -325,6 +367,7 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 	} else {
 		ensureMonetizationFieldsLocked(p)
 		ensureTournamentProfileLocked(p)
+		ensureRotationProfileLocked(p)
 		if name != "" && p.DisplayName == "" {
 			p.DisplayName = name
 		}
@@ -396,11 +439,12 @@ func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string
 		p = s.newDefaultProfileLocked(playerID, "", 0)
 	}
 	p.TotalCaught++
-	// Never-expiring Travel Pass XP grows organically from casual catches (0 FOMO)
-	p.TravelPassXP += 10
+	// Never-expiring Travel Pass Bookshelf XP grows organically from casual catches (0 FOMO, auto-rollover)
+	xpGain := uint32(10)
 	if isBoss {
-		p.TravelPassXP += 40
+		xpGain += 40
 	}
+	addTravelPassXPLocked(p, xpGain)
 	if rewardCoins > p.BiggestCatch {
 		p.BiggestCatch = rewardCoins
 	}
@@ -975,5 +1019,23 @@ func cloneProfile(p *Profile) Profile {
 		}
 	}
 	sort.Strings(cp.EntitlementList)
+
+	cp.TravelPassBookList = buildTravelPassBookStates(&cp)
+	nowMs := time.Now().UnixMilli()
+	cp.ActiveTrialList = make([]ActiveCosmeticTrial, 0, len(cp.ActiveCosmeticTrials))
+	for cid, exp := range cp.ActiveCosmeticTrials {
+		if exp > nowMs {
+			slot := ""
+			if c := findCosmetic(cid); c != nil {
+				slot = c.Slot
+			}
+			cp.ActiveTrialList = append(cp.ActiveTrialList, ActiveCosmeticTrial{
+				CosmeticID:  cid,
+				Slot:        slot,
+				ExpiresAtMs: exp,
+			})
+		}
+	}
+	sort.Slice(cp.ActiveTrialList, func(i, j int) bool { return cp.ActiveTrialList[i].CosmeticID < cp.ActiveTrialList[j].CosmeticID })
 	return cp
 }

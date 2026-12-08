@@ -53,6 +53,10 @@ enum FishingMsgId {
   MSG_FISHING_RED_PACKET_CLAIM_RESP = 50044;
   MSG_FISHING_RACE_UPDATE           = 50045;
   MSG_FISHING_TOURNAMENT_UPDATE     = 50046;
+
+  // Xuanming-inspired gameplay Batch 1: Weekly WuXing Tide, Free Sea Seal, Boss Expose & 4-Week Single-Entry Rotation
+  MSG_FISHING_ROTATION_UPDATE       = 50047;
+  MSG_FISHING_CLONE_VOTE_REQ        = 50048;
 }
 
 enum FishSpecialTag {
@@ -88,12 +92,38 @@ enum FishingSkillType {
   SKILL_SURGE       = 6; // skills/skill-surge   -> fx-surge
 }
 
+enum WeeklyTideAffix {
+  TIDE_AFFIX_NONE          = 0;
+  TIDE_AFFIX_METAL_SHARP   = 1; // 金潮·锋芒周：命中破绽/金鱼王收益+20%，Boss开局+12%护盾血量
+  TIDE_AFFIX_WOOD_FORTUNE  = 2; // 木潮·聚宝周：悬赏与羁绊+25%，聚鱼/护持返还30%灵币
+  TIDE_AFFIX_WATER_FROST   = 3; // 水潮·玄冰周：冰封/激流强化+25%，全仙法能耗-20%
+  TIDE_AFFIX_FIRE_FEVER    = 4; // 火潮·狂暴周：仙气蓄力+30%、连锁/灵爆+20%，Boss 60%血提前狂暴
+  TIDE_AFFIX_EARTH_REBOUND = 5; // 土潮·反震周：护持反震双倍彩金+额外20仙气，Boss反击更频密
+}
+
+enum SeaSealId {
+  SEA_SEAL_NONE           = 0;
+  SEA_SEAL_BREAK_ARMOR    = 1; // 破甲海印：Boss伤害+12%，与追踪/仙剑共鸣额外+15%
+  SEA_SEAL_SPIRIT_SURGE   = 2; // 聚气海印：护持/反震返还35%技能费并额外+18仙气
+  SEA_SEAL_CHAIN_ECHO     = 3; // 连锁海印：雷网命中延长冰封1.5s且雷网/连锁收益+15%
+  SEA_SEAL_FORTUNE_REFUND = 4; // 招财海印：命中悬赏或高倍鱼(>=20倍)返还20%炮弹费
+}
+
+enum RotationMode {
+  ROTATION_MODE_NONE            = 0; // 常规渔场
+  ROTATION_MODE_CLONE_FRENZY    = 1; // Week 1：万炮同源·克隆狂欢（10秒暗投选1炮+1急律仙法）
+  ROTATION_MODE_POLARITY_TIDE   = 2; // Week 2：阴阳潮汐·倍率易势（每30秒阳潮小鱼2x/阴潮大鱼Boss 2x）
+  ROTATION_MODE_KOI_ESCORT      = 3; // Week 3：灵鲤护航·协作守卫（4人护卫金鲤击退海妖）
+  ROTATION_MODE_FACTION_LEYLINE = 4; // Week 4：三界灵脉·阵营争锋（三国/水浒/西游阵营灵脉占领）
+}
+
 message JoinSeaRequest {
-  uint64 player_id         = 1;
-  string display_name      = 2;
-  uint32 portrait_index    = 3;
-  FishingSeaZone sea_zone  = 4;
-  uint64 preferred_room_id = 5;
+  uint64 player_id           = 1;
+  string display_name        = 2;
+  uint32 portrait_index      = 3;
+  FishingSeaZone sea_zone    = 4;
+  uint64 preferred_room_id   = 5;
+  RotationMode rotation_mode = 6; // Optional: 0 = casual table, 1..4 = rotation mode
 }
 
 message JoinSeaResponse {
@@ -158,6 +188,8 @@ message FishingSeatInfo {
   string avatar_frame_id = 17; // e.g. "cos_frame_fortune_gold"
   string room_theme_id   = 18; // e.g. "cos_room_spring_banquet"
   string title_badge     = 19; // e.g. "八方来财"
+  SeaSealId equipped_sea_seal = 20; // Free 4-choose-1 Sea Seal
+  uint32 parry_streak_stacks  = 21; // 0..5 growing in-table passive stacks (+8% Boss dmg per counter)
 }
 
 message FishEntityInfo {
@@ -210,6 +242,11 @@ message FishingTableSnapshot {
   string shared_room_theme_owner = 13;
   // Fair multi-round elimination tournament state (null/empty for casual rooms)
   FishingTournamentState active_tournament = 14;
+  // Frozen room-start Weekly WuXing Tide Affix, 4-week rotation state, and Boss Expose window
+  WeeklyTideAffix weekly_tide_affix        = 15;
+  FishingRotationState active_rotation     = 16;
+  uint32 boss_exposed_pct                  = 17; // 0 / 20 / 35
+  uint64 boss_exposed_until_ms             = 18;
 }
 
 message FishingSeatUpdate {
@@ -276,6 +313,8 @@ message FishingCaptureBroadcast {
   FishSpecialTag triggered_special = 19;
   repeated uint64 chain_fish_ids  = 20;
   uint32 coop_focus_count         = 21; // 2..4 teammates focusing same high-tier/Boss target
+  int64 sea_seal_refund_coins     = 22; // Coin refund triggered by Fortune/Spirit Sea Seal
+  bool hit_exposed_boss           = 23; // True when hit benefited from Boss Expose (+20%/+35%)
 }
 
 message BossContributionEntry {
@@ -343,6 +382,10 @@ message FishingBossAttackBroadcast {
   repeated BossAttackSeatOutcome outcomes = 5;
   uint64 server_time_ms                   = 6;
   uint32 warning_ms                       = 7; // >0 = pre-attack telegraph window to activate SKILL_GUARD; 0 = impact
+  uint32 boss_exposed_pct                 = 8; // 0 / 20 (partial parry) / 35 (full table parry)
+  uint64 boss_exposed_until_ms            = 9;
+  uint32 guarded_count                    = 10;
+  uint32 total_active_seats               = 11;
 }
 
 message FishingEmoteRequest {
@@ -546,4 +589,35 @@ message FishingTournamentBroadcast {
   uint64 room_id                    = 1;
   FishingTournamentState tournament = 2;
   uint64 server_time_ms             = 3;
+}
+
+message FishingCloneVoteRequest {
+  uint32 cannon_id       = 1; // 1..6
+  FishingSkillType skill = 2; // 1..6
+}
+
+message FishingRotationState {
+  RotationMode mode                    = 1;
+  string mode_title                    = 2;
+  string summary_text                  = 3;
+  WeeklyTideAffix weekly_tide_affix    = 4;
+  string tide_title                    = 5;
+  string tide_desc                     = 6;
+  uint64 next_phase_at_ms              = 7;
+  bool clone_voting                    = 8;
+  uint64 clone_vote_ends_ms            = 9;
+  uint32 clone_cannon_id               = 10;
+  FishingSkillType clone_skill         = 11;
+  uint32 clone_vote_count              = 12;
+  uint32 active_polarity               = 13; // 1 = Yang (小鱼群2x), 2 = Yin (大鱼/Boss 2x)
+  uint32 escort_hp                     = 14; // Koi Escort remaining HP (0..100)
+  uint32 escort_max_hp                 = 15;
+  uint32 escort_wave                   = 16; // 1..3
+  repeated uint32 faction_leyline_scores = 17; // [ThreeKingdoms, Liangshan, JourneyWest]
+}
+
+message FishingRotationBroadcast {
+  uint64 room_id                = 1;
+  FishingRotationState rotation = 2;
+  uint64 server_time_ms         = 3;
 }

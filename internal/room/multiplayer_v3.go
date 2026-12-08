@@ -1,9 +1,11 @@
 package room
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
+	"buyu_fishing/internal/player"
 	fishingpb "buyu_fishing/pb"
 )
 
@@ -33,6 +35,7 @@ type redPacketRecord struct {
 	coins          int64
 	expiresAtMs    uint64
 	claimedBy      map[uint64]bool
+	isCelebration  bool
 }
 
 type fortuneSliceSpec struct {
@@ -501,20 +504,39 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 		}
 	}
 
+	grantCoins := rp.coins
+	capNote := ""
+	if rp.isCelebration {
+		allowed, capped := m.store.CheckAndRecordCelebrationRecv(seat.playerID, rp.coins, nowMs)
+		if allowed <= 0 {
+			r.mu.Unlock()
+			return &fishingpb.FishingRedPacketClaimResponse{
+				RoomId: r.id, RedPacketId: req.RedPacketId, Success: false,
+				Message:         "本周同桌烟花喜气红包已达 12,000 灵币周上限（防蹲点挂机），仍可继续观赏特效同乐！",
+				ClaimerSeat:     seatIdx, ClaimerPlayerId: seat.playerID, ClaimerName: seat.displayName,
+				PlayerCoins:     seat.coins, ServerTimeMs: nowMs,
+			}
+		}
+		grantCoins = allowed
+		if capped {
+			capNote = "（已达本周 12,000 绑定上限）"
+		}
+	}
+
 	rp.claimedBy[seat.playerID] = true
-	seat.coins += rp.coins
-	seat.coinsWon += rp.coins
+	seat.coins += grantCoins
+	seat.coinsWon += grantCoins
 	pid := seat.playerID
 	finalCoins := seat.coins
 	resp := &fishingpb.FishingRedPacketClaimResponse{
 		RoomId:          r.id,
 		RedPacketId:     req.RedPacketId,
 		Success:         true,
-		Message:         fmt.Sprintf("沾得 %s 喜气，领到 +%d 灵币！", rp.senderName, rp.coins),
+		Message:         fmt.Sprintf("沾得 %s 喜气，领到 +%d 灵币%s！", rp.senderName, grantCoins, capNote),
 		ClaimerSeat:     seatIdx,
 		ClaimerPlayerId: seat.playerID,
 		ClaimerName:     seat.displayName,
-		RewardCoins:     rp.coins,
+		RewardCoins:     grantCoins,
 		PlayerCoins:     seat.coins,
 		ServerTimeMs:    nowMs,
 	}
@@ -524,6 +546,174 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 	m.store.SyncCoins(pid, finalCoins)
 	broadcast(targets, resp)
 	return resp
+}
+
+// FindPlayerRoomID returns the active room ID where playerID currently holds a seat (0 if none).
+func (m *Manager) FindPlayerRoomID(playerID uint64, preferredRoomID uint64) uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if preferredRoomID > 0 {
+		if r, ok := m.rooms[preferredRoomID]; ok {
+			r.mu.Lock()
+			found := false
+			for i := 0; i < MaxSeatsPerRoom; i++ {
+				if r.seats[i].occupied && r.seats[i].playerID == playerID {
+					found = true
+					break
+				}
+			}
+			r.mu.Unlock()
+			if found {
+				return preferredRoomID
+			}
+		}
+		return 0
+	}
+	for id, r := range m.rooms {
+		r.mu.Lock()
+		found := false
+		for i := 0; i < MaxSeatsPerRoom; i++ {
+			if r.seats[i].occupied && r.seats[i].playerID == playerID {
+				found = true
+				break
+			}
+		}
+		r.mu.Unlock()
+		if found {
+			return id
+		}
+	}
+	return 0
+}
+
+// TriggerTableCelebration broadcasts a 4-player social firework/lantern/tea spectacle and spawns
+// a clickable teammate Red Packet (subject to anti-AFK weekly bound coin cap).
+func (m *Manager) TriggerTableCelebration(roomID, playerID uint64, cel *player.TableCelebrationItem) (uint64, error) {
+	if cel == nil {
+		return 0, errors.New("invalid celebration item")
+	}
+	m.mu.Lock()
+	var targetRoom *Room
+	if roomID > 0 {
+		targetRoom = m.rooms[roomID]
+	} else {
+		for _, r := range m.rooms {
+			r.mu.Lock()
+			for i := 0; i < MaxSeatsPerRoom; i++ {
+				if r.seats[i].occupied && r.seats[i].playerID == playerID {
+					targetRoom = r
+					break
+				}
+			}
+			r.mu.Unlock()
+			if targetRoom != nil {
+				break
+			}
+		}
+	}
+	m.mu.Unlock()
+	if targetRoom == nil {
+		return 0, errors.New("当前未在渔桌房间内，请先进入任意 4 人渔桌再请全桌放烟花")
+	}
+
+	nowMs := m.nowMs()
+	targetRoom.mu.Lock()
+	seatIdx := uint32(MaxSeatsPerRoom)
+	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+		if targetRoom.seats[i].occupied && targetRoom.seats[i].playerID == playerID {
+			seatIdx = i
+			break
+		}
+	}
+	if seatIdx >= MaxSeatsPerRoom {
+		targetRoom.mu.Unlock()
+		return 0, errors.New("未找到您的渔桌座位")
+	}
+	seat := &targetRoom.seats[seatIdx]
+	targetRoom.nextRedPacketID++
+	rpID := targetRoom.nextRedPacketID
+	rpExp := nowMs + RedPacketTTLMs
+	if targetRoom.redPackets == nil {
+		targetRoom.redPackets = make(map[uint64]*redPacketRecord)
+	}
+	targetRoom.redPackets[rpID] = &redPacketRecord{
+		id:             rpID,
+		senderPlayerID: seat.playerID,
+		senderName:     seat.displayName,
+		coins:          cel.TeammatePacketCoins,
+		expiresAtMs:    rpExp,
+		claimedBy:      make(map[uint64]bool),
+		isCelebration:  true,
+	}
+
+	emoteMsg := &fishingpb.FishingEmoteBroadcast{
+		RoomId:       targetRoom.id,
+		SeatIndex:    seatIdx,
+		PlayerId:     seat.playerID,
+		DisplayName:  seat.displayName,
+		EmoteId:      "celebrate:" + cel.ID,
+		Text:         cel.BannerText,
+		ServerTimeMs: nowMs,
+	}
+	// Reuse existing FishingFortuneWheelBroadcast with WinSliceIndex = 255 sentinel for table celebration packet
+	packetMsg := &fishingpb.FishingFortuneWheelBroadcast{
+		RoomId:          targetRoom.id,
+		WheelId:         rpID,
+		WinnerSeatIndex: seatIdx,
+		WinnerPlayerId:  seat.playerID,
+		WinnerName:      seat.displayName,
+		WinSliceIndex:   255,
+		PrizeLabel:      cel.Title,
+		WinnerCoins:     seat.coins,
+		RedPacketId:     rpID,
+		RedPacketCoins:  cel.TeammatePacketCoins,
+		RedPacketExpMs:  rpExp,
+		ServerTimeMs:    nowMs,
+	}
+	targets := targetRoom.allSendersLocked()
+	targetRoom.mu.Unlock()
+
+	broadcast(targets, emoteMsg)
+	broadcast(targets, packetMsg)
+	return rpID, nil
+}
+
+// RefreshLiveSeatCosmetics pushes updated equipped/trial cosmetics to a player's active table seat.
+func (m *Manager) RefreshLiveSeatCosmetics(playerID uint64) {
+	frameID, roomThemeID, titleBadge := m.store.GetEquippedCosmetics(playerID)
+	nowMs := m.nowMs()
+	m.mu.Lock()
+	rooms := make([]*Room, 0, len(m.rooms))
+	for _, r := range m.rooms {
+		rooms = append(rooms, r)
+	}
+	m.mu.Unlock()
+	for _, r := range rooms {
+		r.mu.Lock()
+		var upd *fishingpb.FishingSeatUpdate
+		var targets []Sender
+		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+			if r.seats[i].occupied && r.seats[i].playerID == playerID {
+				r.seats[i].avatarFrameID = frameID
+				r.seats[i].roomThemeID = roomThemeID
+				r.seats[i].titleBadge = titleBadge
+				upd = &fishingpb.FishingSeatUpdate{
+					RoomId:       r.id,
+					SeatIndex:    i,
+					Occupied:     true,
+					Seat:         r.seats[i].toProto(i),
+					ServerTimeMs: nowMs,
+				}
+				targets = r.allSendersLocked()
+				break
+			}
+		}
+		r.mu.Unlock()
+		if upd != nil {
+			broadcast(targets, upd)
+			return
+		}
+	}
 }
 
 func (r *Room) startRaceLocked(nowMs uint64) *fishingpb.FishingRaceBroadcast {

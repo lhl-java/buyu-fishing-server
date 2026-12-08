@@ -1180,3 +1180,377 @@ func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {
 		t.Fatalf("expected P1 at #1 on tournament ranking with 250 pts, got %+v", entries)
 	}
 }
+
+func TestEthicalMonetizationV2BookshelfTrialsLightCardChoiceBoxCelebrationAndCompliance(t *testing.T) {
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Login P1 (60001) & P2 (60002), grant extra test Jade via legitimate PC DLC unlocks so we test real jade flows
+	postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 60001, "display_name": "财神仙师", "portrait_index": 8})
+	postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 60002, "display_name": "零氪道友", "portrait_index": 6})
+	// Unlock PC/Steam DLCs (grants +180 +240 +80 +60 = +560 Jade + initial 200 = 760 Jade; plus test high-value Steam one-buy-table-shares DLC!)
+	for _, eid := range []string{"dlc_spring_palace_pack", "dlc_host_party_pack", "dlc_classics_wardrobe", "ad_free_forever"} {
+		if r := postJSON(t, baseURL+"/api/monetization/unlock-entitlement", map[string]any{
+			"player_id": 60001, "entitlement_id": eid, "platform_channel": "Steam",
+		}); r["code"].(float64) != 0 {
+			t.Fatalf("unlock %s failed: %+v", eid, r)
+		}
+	}
+
+	// 2. Verify 5-Book Never-Expiring Travel Pass Bookshelf: 0-cost switch, single-book XP injection (M-1), auto-rollover!
+	if sel := postJSON(t, baseURL+"/api/monetization/select-pass", map[string]any{
+		"player_id": 60002, "book_id": "pass_three_kingdoms",
+	}); sel["code"].(float64) != 0 {
+		t.Fatalf("select-pass failed: %+v", sel)
+	}
+	for i := 0; i < 6; i++ {
+		sv.Store().RecordCapture(60002, 1, "01-qingqi", 100, false, 0, 0) // 60 XP into pass_three_kingdoms ONLY
+	}
+	p2 := sv.Store().GetOrCreate(60002, "", 0)
+	if p2.TravelPassBookXP["pass_three_kingdoms"] != 60 || p2.TravelPassBookXP["pass_spring_fortune"] != 0 {
+		t.Fatalf("expected XP strictly injected into active book pass_three_kingdoms=60 (Vol1=0), got %+v", p2.TravelPassBookXP)
+	}
+	// Claim free tier 1 on Vol 2, unlock Vol 2 deluxe with Jade (initial 200 >= 120), claim deluxe tier 1
+	if cf := postJSON(t, baseURL+"/api/monetization/claim-pass", map[string]any{
+		"player_id": 60002, "book_id": "pass_three_kingdoms", "tier": 1, "deluxe": false,
+	}); cf["code"].(float64) != 0 {
+		t.Fatalf("vol 2 free claim failed: %+v", cf)
+	}
+	if unl := postJSON(t, baseURL+"/api/monetization/unlock-pass-book", map[string]any{
+		"player_id": 60002, "book_id": "pass_three_kingdoms",
+	}); unl["code"].(float64) != 0 {
+		t.Fatalf("vol 2 deluxe unlock failed: %+v", unl)
+	}
+	if cd := postJSON(t, baseURL+"/api/monetization/claim-pass", map[string]any{
+		"player_id": 60002, "book_id": "pass_three_kingdoms", "tier": 1, "deluxe": true,
+	}); cd["code"].(float64) != 0 {
+		t.Fatalf("vol 2 deluxe claim failed: %+v", cd)
+	}
+	// Fill Vol 2 to MaxXP (1200) -> next capture MUST auto-rollover into Vol 1 (first incomplete book)!
+	for i := 0; i < 120; i++ {
+		sv.Store().RecordCapture(60002, 1, "01-qingqi", 100, false, 0, 0)
+	}
+	p2After := sv.Store().GetOrCreate(60002, "", 0)
+	if p2After.TravelPassBookXP["pass_three_kingdoms"] != 1200 || p2After.TravelPassBookXP["pass_spring_fortune"] == 0 {
+		t.Fatalf("expected auto-rollover from maxed Vol2 to incomplete Vol1, got %+v", p2After.TravelPassBookXP)
+	}
+
+	// 3. Free 1h Cosmetic Trial (NEVER grants permanent ownership, YET live table shares trialed room theme!)
+	trial1 := postJSON(t, baseURL+"/api/monetization/start-trial", map[string]any{
+		"player_id": 60002, "cosmetic_id": "cos_room_dragon_palace_feast",
+	})
+	if trial1["code"].(float64) != 0 {
+		t.Fatalf("first free 1h trial failed: %+v", trial1)
+	}
+	p2Trial := sv.Store().GetOrCreate(60002, "", 0)
+	for _, cid := range p2Trial.OwnedCosmetics {
+		if cid == "cos_room_dragon_palace_feast" {
+			t.Fatalf("1h trial must NEVER grant permanent ownership!")
+		}
+	}
+	// Repeat free trial without Light Card is rejected cleanly
+	if trialDup := postJSON(t, baseURL+"/api/monetization/start-trial", map[string]any{
+		"player_id": 60002, "cosmetic_id": "cos_room_dragon_palace_feast",
+	}); trialDup["code"].(float64) == 0 {
+		t.Fatalf("expected 2nd free trial without Light Card to be rejected")
+	}
+
+	// 4. Light Card 30d + 90d (0 daily check-in, max 180d stack, weekly 3x flexible re-trials!)
+	if lc1 := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 60001, "plan_id": "light_card_monthly",
+	}); lc1["code"].(float64) != 0 {
+		t.Fatalf("buy monthly light card failed: %+v", lc1)
+	}
+	if lc2 := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 60001, "plan_id": "light_card_quarterly",
+	}); lc2["code"].(float64) != 0 {
+		t.Fatalf("buy quarterly light card stack (120d) failed: %+v", lc2)
+	}
+	// 3rd quarterly would exceed 180d cap (120 + 90 = 210 > 180) -> MUST be rejected!
+	if lcOver := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 60001, "plan_id": "light_card_quarterly",
+	}); lcOver["code"].(float64) == 0 {
+		t.Fatalf("expected >180d light card stack rejection")
+	}
+	// Active Light Card gives weekly 3x flexible re-trials on an already-tried unowned cosmetic (cos_sword_fire_spear)
+	if tFirst := postJSON(t, baseURL+"/api/monetization/start-trial", map[string]any{
+		"player_id": 60001, "cosmetic_id": "cos_sword_fire_spear",
+	}); tFirst["code"].(float64) != 0 {
+		t.Fatalf("initial trial failed: %+v", tFirst)
+	}
+	for k := 1; k <= 3; k++ {
+		if tk := postJSON(t, baseURL+"/api/monetization/start-trial", map[string]any{
+			"player_id": 60001, "cosmetic_id": "cos_sword_fire_spear",
+		}); tk["code"].(float64) != 0 {
+			t.Fatalf("light card weekly re-trial #%d failed: %+v", k, tk)
+		}
+	}
+	if t4 := postJSON(t, baseURL+"/api/monetization/start-trial", map[string]any{
+		"player_id": 60001, "cosmetic_id": "cos_sword_fire_spear",
+	}); t4["code"].(float64) == 0 {
+		t.Fatalf("expected 4th weekly light card re-trial to be rejected")
+	}
+
+	// 5. Scheduled Unattended 4-Choose-1 Seasonal Choice Box
+	// Future-scheduled box MUST be rejected before StartTimeMs!
+	if futureDenied := postJSON(t, baseURL+"/api/monetization/buy-choice-box", map[string]any{
+		"player_id": 60001, "box_id": "choice_future_festival_preview", "chosen_index": 0,
+	}); futureDenied["code"].(float64) == 0 {
+		t.Fatalf("expected future-scheduled choice box purchase rejection")
+	}
+	// Active box: pick index 1 (cos_sword_fire_spear) -> direct atomic unlock!
+	if pickOk := postJSON(t, baseURL+"/api/monetization/buy-choice-box", map[string]any{
+		"player_id": 60001, "box_id": "choice_spring_four_select", "chosen_index": 1,
+	}); pickOk["code"].(float64) != 0 {
+		t.Fatalf("buy active choice box failed: %+v", pickOk)
+	}
+
+	// 6. Table Celebration Fireworks in Live 2-Player Room + Clickable Red Packet + Weekly Anti-AFK Cap
+	j1 := joinSeaHTTP(t, baseURL, 60001, "财神仙师", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), 0)
+	ws1 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j1.BattleWSPort))
+	defer ws1.conn.Close()
+	p1Raw, _ := base64.StdEncoding.DecodeString(j1.TicketPayload)
+	s1Raw, _ := base64.StdEncoding.DecodeString(j1.TicketSignature)
+	ws1.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j1.RoomID, PlayerId: 60001, DisplayName: "财神仙师", PortraitIndex: 8,
+		TicketPayload: p1Raw, TicketSignature: s1Raw,
+	})
+	_ = ws1.readFrame(t)
+
+	j2 := joinSeaHTTP(t, baseURL, 60002, "零氪道友", uint32(fishingpb.FishingSeaZone_SEA_SHALLOW), j1.RoomID)
+	ws2 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", j2.BattleWSPort))
+	defer ws2.conn.Close()
+	p2Raw, _ := base64.StdEncoding.DecodeString(j2.TicketPayload)
+	s2Raw, _ := base64.StdEncoding.DecodeString(j2.TicketSignature)
+	ws2.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: j2.RoomID, PlayerId: 60002, DisplayName: "零氪道友", PortraitIndex: 6,
+		TicketPayload: p2Raw, TicketSignature: s2Raw,
+	})
+	fv2 := ws2.readFrame(t)
+	var v2 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv2.Payload, &v2)
+	// Verify P1's dlc_host_party_pack shared theme ("cos_room_dragon_palace_feast") or P2's 1h trial theme appears on snapshot!
+	if v2.Snapshot.SharedRoomThemeId == "" {
+		t.Fatalf("expected shared room theme from P1 DLC / P2 1h trial, got empty")
+	}
+
+	celResp := postJSON(t, baseURL+"/api/monetization/table-celebrate", map[string]any{
+		"player_id": 60001, "room_id": j1.RoomID, "celebration_id": "cel_fortune_fireworks",
+	})
+	if celResp["code"].(float64) != 0 || celResp["red_packet_id"].(float64) == 0 {
+		t.Fatalf("table-celebrate failed: %+v", celResp)
+	}
+	rpID := uint64(celResp["red_packet_id"].(float64))
+
+	// P2 receives FishingEmoteBroadcast ("celebrate:cel_fortune_fireworks") & FishingFortuneWheelBroadcast (WinSliceIndex=255)
+	gotEmote, gotPacket := false, false
+	for tries := 0; tries < 6 && (!gotEmote || !gotPacket); tries++ {
+		fr := ws2.readFrame(t)
+		if fr.TypeName == "fishing.FishingEmoteBroadcast" {
+			var em fishingpb.FishingEmoteBroadcast
+			_ = proto.Unmarshal(fr.Payload, &em)
+			if em.EmoteId == "celebrate:cel_fortune_fireworks" {
+				gotEmote = true
+			}
+		} else if fr.TypeName == "fishing.FishingFortuneWheelBroadcast" {
+			var wb fishingpb.FishingFortuneWheelBroadcast
+			_ = proto.Unmarshal(fr.Payload, &wb)
+			if wb.WinSliceIndex == 255 && wb.RedPacketId == rpID && wb.RedPacketCoins == 800 {
+				gotPacket = true
+			}
+		}
+	}
+	if !gotEmote || !gotPacket {
+		t.Fatalf("expected P2 to receive celebration emote & WinSliceIndex=255 packet, got emote=%v packet=%v", gotEmote, gotPacket)
+	}
+	// P2 claims the celebration packet -> receives +800 coins!
+	ws2.sendProto(t, &fishingpb.FishingRedPacketClaimRequest{RedPacketId: rpID})
+	fClaim := ws2.readFrame(t)
+	var claimResp fishingpb.FishingRedPacketClaimResponse
+	_ = proto.Unmarshal(fClaim.Payload, &claimResp)
+	if !claimResp.Success || claimResp.RewardCoins != 800 {
+		t.Fatalf("expected P2 to claim +800 firework red packet, got %+v", &claimResp)
+	}
+
+	// 7. Weekly 35-Cap Voluntary Ad Placements (cosmetic_trial_1h + relief_double) with Ad-Free bypass
+	adTrial := postJSON(t, baseURL+"/api/monetization/voluntary-ad-reward", map[string]any{
+		"player_id": 60002, "placement": "cosmetic_trial_1h", "target_id": "cos_sword_green_dragon",
+	})
+	if adTrial["code"].(float64) != 0 || adTrial["remaining_this_week"].(float64) != 34 {
+		t.Fatalf("expected cosmetic_trial_1h voluntary ad placement with 34/35 weekly remaining, got %+v", adTrial)
+	}
+	adRelief := postJSON(t, baseURL+"/api/monetization/voluntary-ad-reward", map[string]any{
+		"player_id": 60001, "placement": "relief_double",
+	})
+	if adRelief["code"].(float64) != 0 || !adRelief["ad_skipped"].(bool) || adRelief["granted_coins"].(float64) != 3000 {
+		t.Fatalf("expected P1 ad_free_forever instant bypass on relief_double (+3000), got %+v", adRelief)
+	}
+
+	// 8. Gift Never-Expiring Travel Pass Book + Chargeback Revocation (xuanming M-4)
+	giftPass := postJSON(t, baseURL+"/api/monetization/gift-cosmetic", map[string]any{
+		"sender_id": 60001, "recipient_id": 60002, "cosmetic_id": "pass_liangshan", "greeting": "送你梁山游历手记！",
+	})
+	if giftPass["code"].(float64) != 0 || giftPass["gift_id"].(string) == "" {
+		t.Fatalf("gift travel pass book failed: %+v", giftPass)
+	}
+	giftID := giftPass["gift_id"].(string)
+	if !sv.Store().GetOrCreate(60002, "", 0).TravelPassBookDeluxeOwned["pass_liangshan"] {
+		t.Fatalf("expected P2 to own gifted pass_liangshan deluxe")
+	}
+	if rev := postJSON(t, baseURL+"/api/monetization/revoke-gift", map[string]any{
+		"gift_id": giftID, "reason": "测试渠道退款回收",
+	}); rev["code"].(float64) != 0 {
+		t.Fatalf("revoke-gift failed: %+v", rev)
+	}
+	if sv.Store().GetOrCreate(60002, "", 0).TravelPassBookDeluxeOwned["pass_liangshan"] {
+		t.Fatalf("expected P2 pass_liangshan deluxe to be revoked after chargeback")
+	}
+
+	// 9. Channel Review Compliance Isolation: cn_no_isbn_minigame hides IAP & gifting; steam_pc hides ads!
+	cnResp, err := http.Get(baseURL + "/api/monetization/catalog?channel_mode=cn_no_isbn_minigame")
+	if err != nil || cnResp.StatusCode != 200 {
+		t.Fatalf("cn_no_isbn_minigame catalog failed: %v", err)
+	}
+	var cnBody map[string]any
+	_ = json.NewDecoder(cnResp.Body).Decode(&cnBody)
+	_ = cnResp.Body.Close()
+	cnCat := cnBody["catalog"].(map[string]any)
+	cnComp := cnCat["compliance"].(map[string]any)
+	if cnComp["allow_iap"].(bool) || cnComp["allow_gifting"].(bool) || !cnComp["allow_voluntary_ad"].(bool) {
+		t.Fatalf("cn_no_isbn_minigame compliance mismatch: %+v", cnComp)
+	}
+	if cnCat["entitlements"] != nil && len(cnCat["entitlements"].([]any)) > 0 {
+		t.Fatalf("cn_no_isbn_minigame must hide paid entitlements, got %+v", cnCat["entitlements"])
+	}
+	if cnBlocked := postJSON(t, baseURL+"/api/monetization/buy-light-card?channel_mode=cn_no_isbn_minigame", map[string]any{
+		"player_id": 60001, "plan_id": "light_card_monthly",
+	}); cnBlocked["code"].(float64) != 403 {
+		t.Fatalf("expected 403 IAP block in cn_no_isbn_minigame mode, got %+v", cnBlocked)
+	}
+
+	steamBlocked := postJSON(t, baseURL+"/api/monetization/voluntary-ad-reward?channel_mode=steam_pc", map[string]any{
+		"player_id": 60002, "placement": "harbor_bonus",
+	})
+	if steamBlocked["code"].(float64) != 403 {
+		t.Fatalf("expected 403 ad block in steam_pc mode, got %+v", steamBlocked)
+	}
+}
+
+func TestRotationV4WeeklyTideSeaSealBossExposeAndModes(t *testing.T) {
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Query Weekly Rotation Catalog & equip free Sea Seal #2 (聚气海印)
+	rotResp, err := http.Get(baseURL + "/api/gameplay/rotation")
+	if err != nil || rotResp.StatusCode != 200 {
+		t.Fatalf("rotation catalog GET failed: %v", err)
+	}
+	_ = rotResp.Body.Close()
+
+	postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 70001, "display_name": "破阵道君", "portrait_index": 7})
+	if eq := postJSON(t, baseURL+"/api/player/sea-seal", map[string]any{"player_id": 70001, "seal_id": 2}); eq["code"].(float64) != 0 {
+		t.Fatalf("equip sea seal 2 failed: %+v", eq)
+	}
+
+	// 2. Join Clone Frenzy rotation room (rotation_mode = 1) -> vote -> finalize -> verify all seats mirrored!
+	joinClone := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70001, "display_name": "破阵道君", "portrait_index": 7,
+		"sea_zone": 1, "rotation_mode": 1,
+	})
+	if joinClone["code"].(float64) != 0 {
+		t.Fatalf("join clone frenzy failed: %+v", joinClone)
+	}
+	roomID := uint64(joinClone["room_id"].(float64))
+	ws := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(joinClone["battle_ws_port"].(float64))))
+	defer ws.conn.Close()
+	pRaw, _ := base64.StdEncoding.DecodeString(joinClone["ticket_payload"].(string))
+	sRaw, _ := base64.StdEncoding.DecodeString(joinClone["ticket_signature"].(string))
+	ws.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: roomID, PlayerId: 70001, DisplayName: "破阵道君", PortraitIndex: 7,
+		TicketPayload: pRaw, TicketSignature: sRaw,
+	})
+	fv := ws.readFrame(t)
+	var vResp fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv.Payload, &vResp)
+	if !vResp.Success || vResp.Snapshot.ActiveRotation == nil || vResp.Snapshot.ActiveRotation.Mode != fishingpb.RotationMode_ROTATION_MODE_CLONE_FRENZY {
+		t.Fatalf("expected CLONE_FRENZY rotation snapshot, got %+v", vResp.Snapshot.ActiveRotation)
+	}
+	if vResp.Snapshot.Seats[0].EquippedSeaSeal != fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE {
+		t.Fatalf("expected seat EquippedSeaSeal=SEA_SEAL_SPIRIT_SURGE, got %v", vResp.Snapshot.Seats[0].EquippedSeaSeal)
+	}
+
+	// Cast secret vote (Cannon 5 + Skill Ice) -> single online human auto-finalizes immediately!
+	ws.sendProto(t, &fishingpb.FishingCloneVoteRequest{CannonId: 5, Skill: fishingpb.FishingSkillType_SKILL_ICE})
+	gotFinalRot := false
+	for i := 0; i < 4 && !gotFinalRot; i++ {
+		fr := ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingRotationBroadcast" {
+			var rb fishingpb.FishingRotationBroadcast
+			_ = proto.Unmarshal(fr.Payload, &rb)
+			if !rb.Rotation.CloneVoting && rb.Rotation.CloneCannonId == 5 && rb.Rotation.CloneSkill == fishingpb.FishingSkillType_SKILL_ICE {
+				gotFinalRot = true
+			}
+		}
+	}
+	if !gotFinalRot {
+		t.Fatalf("expected clone frenzy vote auto-finalize to cannon 5 + ice")
+	}
+
+	// 3. Boss Enrage Guard Parry -> triggers full-table +35% Boss Expose window & HitExposedBoss=true!
+	boss := sv.Manager().SpawnBossNow(roomID)
+	if boss == nil {
+		t.Fatalf("spawn boss failed")
+	}
+	ws.sendProto(t, &fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_GUARD})
+	_ = ws.readFrame(t) // SkillBroadcast
+	atk := sv.Manager().TriggerBossAttackNow(roomID)
+	if atk == nil || atk.BossExposedPct != 35 || atk.GuardedCount != 1 {
+		t.Fatalf("expected full-table parry to trigger +35%% Boss Expose, got %+v", atk)
+	}
+	// Fire & hit Boss during Expose window -> CaptureBroadcast MUST report HitExposedBoss == true!
+	ws.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: boss.FishId})
+	var bulletID uint64
+	for tries := 0; tries < 6 && bulletID == 0; tries++ {
+		fr := ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			var fb fishingpb.FishingFireBroadcast
+			_ = proto.Unmarshal(fr.Payload, &fb)
+			bulletID = fb.BulletId
+		}
+	}
+	ws.sendProto(t, &fishingpb.FishingHitRequest{BulletId: bulletID, FishId: boss.FishId})
+	gotExposedHit := false
+	for tries := 0; tries < 6 && !gotExposedHit; tries++ {
+		fr := ws.readFrame(t)
+		if fr.TypeName == "fishing.FishingCaptureBroadcast" {
+			var cb fishingpb.FishingCaptureBroadcast
+			_ = proto.Unmarshal(fr.Payload, &cb)
+			if cb.FishId == boss.FishId && cb.HitExposedBoss {
+				gotExposedHit = true
+			}
+		}
+	}
+	if !gotExposedHit {
+		t.Fatalf("expected HitExposedBoss=true when hitting exposed Boss")
+	}
+}

@@ -22,6 +22,7 @@ func main() {
 	savePath := flag.String("save", "data/players.json", "Local JSON persistence path for player meta-game state")
 	platformURL := flag.String("platform-url", "", "Optional xuanming-server-mmo platform ledger base URL")
 	platformKey := flag.String("platform-key", "", "Optional internal API key for platform ledger")
+	channelMode := flag.String("channel-mode", "", "Optional store compliance mode: standard | cn_no_isbn_minigame | steam_pc")
 	flag.Parse()
 
 	var bridge platform.Bridge
@@ -42,6 +43,7 @@ func main() {
 		TicketSecret: *secret,
 		InternalKey:  *platformKey,
 		SavePath:     *savePath,
+		ChannelMode:  *channelMode,
 		Platform:     bridge,
 	})
 	if err := sv.Start(); err != nil {
