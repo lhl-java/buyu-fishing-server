@@ -18,6 +18,7 @@ import (
 
 	"buyu_fishing/internal/codec"
 	"buyu_fishing/internal/platform"
+	"buyu_fishing/internal/player"
 	"buyu_fishing/internal/server"
 	fishingpb "buyu_fishing/pb"
 	"google.golang.org/protobuf/proto"
@@ -787,10 +788,10 @@ func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
 		t.Fatalf("expected bot FishingCaptureBroadcast, got %s", fBotCap.TypeName)
 	}
 
-	// 4. Daily Coin Relief: solo player (200 coins < 500) claims +3000 relief -> updates store AND live seat!
+	// 4. Weekly Coin Relief Pool (21x/week, zero daily chore): solo player (200 coins < 500) claims +3000 relief -> updates store AND live seat!
 	rel1 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001})
-	if rel1["code"].(float64) != 0 || rel1["granted_coins"].(float64) != 3000 || rel1["remaining_today"].(float64) != 2 {
-		t.Fatalf("expected +3000 relief with 2 remaining, got %+v", rel1)
+	if rel1["code"].(float64) != 0 || rel1["granted_coins"].(float64) != 3000 || int(rel1["remaining_today"].(float64)) != player.WeeklyReliefLimit-1 {
+		t.Fatalf("expected +3000 relief with %d remaining, got %+v", player.WeeklyReliefLimit-1, rel1)
 	}
 	fLiveCredit := ws1.readFrame(t)
 	if fLiveCredit.TypeName != "fishing.FishingSeatUpdate" {
@@ -806,20 +807,19 @@ func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
 	if relDenied["code"].(float64) == 0 {
 		t.Fatalf("expected relief rejection when coins >= 500, got %+v", relDenied)
 	}
-	// Verify daily limit (3x/day): drop coins to 0 twice more -> 2nd & 3rd succeed, 4th rejected!
-	sv.Store().SyncCoins(30001, 0)
-	if r2 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r2["code"].(float64) != 0 {
-		t.Fatalf("expected 2nd daily relief to succeed: %+v", r2)
+	// Verify anti-chore weekly limit (21x/week pooled): claims 2..21 succeed, 22nd rejected!
+	for claimIdx := 2; claimIdx <= player.WeeklyReliefLimit; claimIdx++ {
+		sv.Store().SyncCoins(30001, 0)
+		rn := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001})
+		wantRem := player.WeeklyReliefLimit - claimIdx
+		if rn["code"].(float64) != 0 || int(rn["remaining_this_week"].(float64)) != wantRem {
+			t.Fatalf("expected relief #%d to succeed with %d left: %+v", claimIdx, wantRem, rn)
+		}
+		_ = ws1.readFrame(t)
 	}
-	_ = ws1.readFrame(t)
 	sv.Store().SyncCoins(30001, 0)
-	if r3 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r3["code"].(float64) != 0 || r3["remaining_today"].(float64) != 0 {
-		t.Fatalf("expected 3rd daily relief to succeed with 0 left: %+v", r3)
-	}
-	_ = ws1.readFrame(t)
-	sv.Store().SyncCoins(30001, 0)
-	if r4 := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); r4["code"].(float64) == 0 {
-		t.Fatalf("expected 4th daily relief to be rejected: %+v", r4)
+	if rOver := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 30001}); rOver["code"].(float64) == 0 {
+		t.Fatalf("expected relief #%d over weekly pool to be rejected: %+v", player.WeeklyReliefLimit+1, rOver)
 	}
 
 	// 5. Real 2nd human joins the same room -> bots IMMEDIATELY yield seats & depart!
@@ -1522,7 +1522,15 @@ func TestRotationV4WeeklyTideSeaSealBossExposeAndModes(t *testing.T) {
 		t.Fatalf("spawn boss failed")
 	}
 	ws.sendProto(t, &fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_GUARD})
-	_ = ws.readFrame(t) // SkillBroadcast
+	gotGuardSkill := false
+	for tries := 0; tries < 6 && !gotGuardSkill; tries++ {
+		if fr := ws.readFrame(t); fr.TypeName == "fishing.FishingSkillBroadcast" {
+			gotGuardSkill = true
+		}
+	}
+	if !gotGuardSkill {
+		t.Fatalf("expected FishingSkillBroadcast for SKILL_GUARD before triggering boss attack")
+	}
 	atk := sv.Manager().TriggerBossAttackNow(roomID)
 	if atk == nil || atk.BossExposedPct != 35 || atk.GuardedCount != 1 {
 		t.Fatalf("expected full-table parry to trigger +35%% Boss Expose, got %+v", atk)
@@ -1552,5 +1560,182 @@ func TestRotationV4WeeklyTideSeaSealBossExposeAndModes(t *testing.T) {
 	}
 	if !gotExposedHit {
 		t.Fatalf("expected HitExposedBoss=true when hitting exposed Boss")
+	}
+}
+
+func TestPrivateFriendRoomLiveThemeIdempotentReceiptAndCodexMilestones(t *testing.T) {
+	sv := server.New(server.Config{
+		HTTPAddr:       "127.0.0.1:0",
+		TCPAddr:        "127.0.0.1:0",
+		WSAddr:         "127.0.0.1:0",
+		PublicHost:     "127.0.0.1",
+		RequireReceipt: true,
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 1. Private Friend Room (allow_bots=false): hidden from public rooms list, stranger won't auto-match into it, friend with room_id joins directly!
+	allowBots := false
+	hostJoin := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 61001, "display_name": "开黑房主", "portrait_index": 6,
+		"sea_zone": 3, "private_room": true, "allow_bots": allowBots,
+	})
+	if hostJoin["code"].(float64) != 0 || !hostJoin["is_private"].(bool) || !hostJoin["is_host"].(bool) || hostJoin["allow_bots"].(bool) {
+		t.Fatalf("expected private room with host=true allow_bots=false, got %+v", hostJoin)
+	}
+	privRoomID := uint64(hostJoin["room_id"].(float64))
+
+	// Public rooms list must NOT expose private rooms
+	listResp, err := http.Get(baseURL + "/api/fishing/rooms")
+	if err != nil {
+		t.Fatalf("list rooms failed: %v", err)
+	}
+	var listBody map[string]any
+	_ = json.NewDecoder(listResp.Body).Decode(&listBody)
+	_ = listResp.Body.Close()
+	if rooms, ok := listBody["rooms"].([]any); ok {
+		for _, r := range rooms {
+			if uint64(r.(map[string]any)["room_id"].(float64)) == privRoomID {
+				t.Fatalf("private room #%d leaked into public room list", privRoomID)
+			}
+		}
+	}
+
+	// Random stranger joining sea 3 gets a separate public room, NOT the private room!
+	strangerJoin := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 61099, "display_name": "路人甲", "sea_zone": 3,
+	})
+	if uint64(strangerJoin["room_id"].(float64)) == privRoomID {
+		t.Fatalf("random stranger matched into private friend room #%d", privRoomID)
+	}
+
+	// Friend joins by deep-link preferred_room_id (even passing sea_zone=1, server resolves room's real sea_zone=3!)
+	friendJoin := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 61002, "display_name": "受邀道友", "portrait_index": 7,
+		"sea_zone": 1, "preferred_room_id": privRoomID,
+	})
+	if friendJoin["code"].(float64) != 0 || uint64(friendJoin["room_id"].(float64)) != privRoomID || uint32(friendJoin["sea_zone"].(float64)) != 3 {
+		t.Fatalf("expected friend deep-join into private room #%d sea 3, got %+v", privRoomID, friendJoin)
+	}
+
+	// Connect both host & friend over WS and ensure no bots spawn when allow_bots=false
+	wsHost := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(hostJoin["battle_ws_port"].(float64))))
+	defer wsHost.conn.Close()
+	hp, _ := base64.StdEncoding.DecodeString(hostJoin["ticket_payload"].(string))
+	hs, _ := base64.StdEncoding.DecodeString(hostJoin["ticket_signature"].(string))
+	wsHost.sendProto(t, &fishingpb.FishingTokenVerifyRequest{RoomId: privRoomID, PlayerId: 61001, DisplayName: "开黑房主", TicketPayload: hp, TicketSignature: hs})
+	_ = wsHost.readFrame(t)
+	if botUpds := sv.Manager().EnsureTableBotsNow(privRoomID); len(botUpds) != 0 {
+		t.Fatalf("expected 0 AI bots in private room with allow_bots=false, got %d", len(botUpds))
+	}
+
+	wsFriend := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(friendJoin["battle_ws_port"].(float64))))
+	defer wsFriend.conn.Close()
+	fp, _ := base64.StdEncoding.DecodeString(friendJoin["ticket_payload"].(string))
+	fs, _ := base64.StdEncoding.DecodeString(friendJoin["ticket_signature"].(string))
+	wsFriend.sendProto(t, &fishingpb.FishingTokenVerifyRequest{RoomId: privRoomID, PlayerId: 61002, DisplayName: "受邀道友", TicketPayload: fp, TicketSignature: fs})
+	_ = wsFriend.readFrame(t)
+
+	// 2. Live mid-room theme switch: denied before Light Card/DLC, succeeds after Light Card with strict receipt + idempotency!
+	if deniedTheme := postJSON(t, baseURL+"/api/fishing/room-theme", map[string]any{
+		"player_id": 61001, "room_id": privRoomID, "theme_id": "cos_room_dragon_palace_feast",
+	}); deniedTheme["code"].(float64) != 403 {
+		t.Fatalf("expected 403 theme switch before ownership/light-card, got %+v", deniedTheme)
+	}
+
+	// Strict receipt enforcement: missing receipt fails with 402
+	if noRcpt := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 61001, "plan_id": "light_card_monthly", "client_request_id": "req-lc-61001-1",
+	}); noRcpt["code"].(float64) != 402 {
+		t.Fatalf("expected 402 when RequireReceipt=true and receipt_token missing, got %+v", noRcpt)
+	}
+
+	// Valid receipt succeeds; replaying the exact same client_request_id is idempotent (no double charge!)
+	lc1 := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 61001, "plan_id": "light_card_monthly",
+		"client_request_id": "req-lc-61001-1", "platform_channel": "steam", "receipt_token": "STEAM_RECEIPT_VALID_99887766",
+	})
+	if lc1["code"].(float64) != 0 {
+		t.Fatalf("light card purchase with valid receipt failed: %+v", lc1)
+	}
+	jadeAfter1 := int64(lc1["profile"].(map[string]any)["jade"].(float64))
+	lcReplay := postJSON(t, baseURL+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 61001, "plan_id": "light_card_monthly",
+		"client_request_id": "req-lc-61001-1", "platform_channel": "steam", "receipt_token": "STEAM_RECEIPT_VALID_99887766",
+	})
+	if lcReplay["code"].(float64) != 0 || !lcReplay["idempotent_replay"].(bool) || int64(lcReplay["profile"].(map[string]any)["jade"].(float64)) != jadeAfter1 {
+		t.Fatalf("expected idempotent replay without double charge, got %+v", lcReplay)
+	}
+
+	// Now host switches live shared room theme -> friend receives live theme broadcast!
+	okTheme := postJSON(t, baseURL+"/api/fishing/room-theme", map[string]any{
+		"player_id": 61001, "room_id": privRoomID, "theme_id": "cos_room_dragon_palace_feast",
+	})
+	if okTheme["code"].(float64) != 0 {
+		t.Fatalf("host live room theme switch failed: %+v", okTheme)
+	}
+	gotThemeBroadcast := false
+	for tries := 0; tries < 8 && !gotThemeBroadcast; tries++ {
+		fr := wsFriend.readFrame(t)
+		if fr.TypeName == "fishing.FishingEmoteBroadcast" {
+			var em fishingpb.FishingEmoteBroadcast
+			_ = proto.Unmarshal(fr.Payload, &em)
+			if em.EmoteId == "theme:cos_room_dragon_palace_feast" {
+				gotThemeBroadcast = true
+			}
+		}
+	}
+	if !gotThemeBroadcast {
+		t.Fatalf("expected seated friend to receive live theme:cos_room_dragon_palace_feast broadcast")
+	}
+
+	// Payment reversal cleanly revokes Light Card without harming player's coins
+	coinsBeforeRev := sv.Store().GetOrCreate(61001, "", 0).Coins
+	rev := postJSON(t, baseURL+"/api/monetization/payment-reversal", map[string]any{
+		"client_request_id": "req-lc-61001-1", "reason": "Steam chargeback test",
+	})
+	if rev["code"].(float64) != 0 {
+		t.Fatalf("payment reversal failed: %+v", rev)
+	}
+	afterRev := sv.Store().GetOrCreate(61001, "", 0)
+	if afterRev.LightCardExpiresAtMs != 0 || afterRev.Coins != coinsBeforeRev {
+		t.Fatalf("expected LightCard revoked and coins untouched (%d vs %d), got exp=%d", afterRev.Coins, coinsBeforeRev, afterRev.LightCardExpiresAtMs)
+	}
+
+	// 3. 36-Fish Encyclopedia Free 0-Stat Milestones (12 species -> free cos_title_fish_scholar; cannot be bought for jade)
+	if deniedBuy := postJSON(t, baseURL+"/api/monetization/buy-cosmetic", map[string]any{
+		"player_id": 61002, "cosmetic_id": "cos_title_fish_scholar",
+	}); deniedBuy["code"].(float64) == 0 {
+		t.Fatalf("free codex milestone cosmetic must not be directly purchasable")
+	}
+	for sp := uint32(1); sp <= 12; sp++ {
+		sv.Store().RecordCapture(61002, sp, fmt.Sprintf("%02d-fish", sp), 200, false, 0, 0)
+	}
+	cm12 := postJSON(t, baseURL+"/api/encyclopedia/milestone", map[string]any{
+		"player_id": 61002, "target_species": 12,
+	})
+	if cm12["code"].(float64) != 0 {
+		t.Fatalf("expected 12-species codex milestone claim to succeed, got %+v", cm12)
+	}
+	p2Prof := sv.Store().GetOrCreate(61002, "", 0)
+	foundScholar := false
+	for _, c := range p2Prof.OwnedCosmetics {
+		if c == "cos_title_fish_scholar" {
+			foundScholar = true
+		}
+	}
+	if !foundScholar {
+		t.Fatalf("expected free cos_title_fish_scholar granted on 12-species milestone, got %v", p2Prof.OwnedCosmetics)
+	}
+
+	// 4. Anti-chore weekly safety relief pool (21x/week) & weekly leisure goals
+	sv.Store().SyncCoins(61002, 100)
+	rel := postJSON(t, baseURL+"/api/player/relief", map[string]any{"player_id": 61002})
+	if rel["code"].(float64) != 0 || int(rel["remaining_today"].(float64)) != player.WeeklyReliefLimit-1 {
+		t.Fatalf("expected weekly relief pool remaining=%d, got %+v", player.WeeklyReliefLimit-1, rel)
 	}
 }

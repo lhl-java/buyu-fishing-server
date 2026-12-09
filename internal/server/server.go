@@ -27,9 +27,10 @@ type Config struct {
 	PublicWSTLS  bool
 	TicketSecret string
 	InternalKey  string
-	SavePath     string
-	ChannelMode  string // "" / "standard" | "cn_no_isbn_minigame" | "steam_pc"
-	Platform     platform.Bridge
+	SavePath       string
+	ChannelMode    string // "" / "standard" | "cn_no_isbn_minigame" | "steam_pc"
+	RequireReceipt bool   // When true, production monetization endpoints require signed platform receipt tokens
+	Platform       platform.Bridge
 }
 
 type Server struct {
@@ -86,6 +87,7 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/fishing/rooms", s.handleListRoomsHTTP)
 	httpMux.HandleFunc("/api/fishing/join-sea", s.handleJoinSeaHTTP)
 	httpMux.HandleFunc("/api/fishing/reissue-ticket", s.handleJoinSeaHTTP)
+	httpMux.HandleFunc("/api/fishing/room-theme", s.handleSetRoomTheme)
 	httpMux.HandleFunc("/internal/fishing/create-or-join", s.handleInternalCreateOrJoinHTTP)
 
 	// Full Meta-Game APIs backing all 31 UI screens across PC/Android/iOS/WebGL/WeChat
@@ -98,6 +100,7 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/shop/catalog", s.handleShopCatalog)
 	httpMux.HandleFunc("/api/shop/buy", s.handleShopBuy)
 	httpMux.HandleFunc("/api/encyclopedia/claim", s.handleEncyclopediaClaim)
+	httpMux.HandleFunc("/api/encyclopedia/milestone", s.handleEncyclopediaMilestone)
 	httpMux.HandleFunc("/api/task/claim", s.handleTaskClaim)
 	httpMux.HandleFunc("/api/achievement/claim", s.handleAchievementClaim)
 	httpMux.HandleFunc("/api/signin/claim", s.handleSignInClaim)
@@ -123,6 +126,7 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/monetization/table-celebrate", s.handleMonetizationTableCelebrate)
 	httpMux.HandleFunc("/api/monetization/voluntary-ad-reward", s.handleMonetizationVoluntaryAd)
 	httpMux.HandleFunc("/api/monetization/unlock-entitlement", s.handleMonetizationUnlockEntitlement)
+	httpMux.HandleFunc("/api/monetization/payment-reversal", s.handleMonetizationPaymentReversal)
 
 	// Fair Multi-Round Elimination Tournaments & Permanent Non-Demoting Career Tier
 	httpMux.HandleFunc("/api/tournament/catalog", s.handleTournamentCatalog)
@@ -265,11 +269,12 @@ func (s *Server) handleReliefClaim(w http.ResponseWriter, r *http.Request) {
 	// Immediately sync relief coins into player's live table seat if currently seated!
 	s.manager.CreditLiveSeatCoins(req.PlayerID, granted)
 	writeJSON(w, map[string]any{
-		"code":            0,
-		"granted_coins":   granted,
-		"remaining_today": rem,
-		"message":         fmt.Sprintf("已领取仙港灵泉救济金 +%d 灵币！（今日剩余 %d 次）", granted, rem),
-		"profile":         prof,
+		"code":                0,
+		"granted_coins":       granted,
+		"remaining_today":     rem,
+		"remaining_this_week": rem,
+		"message":             fmt.Sprintf("已领取仙港灵泉救济金 +%d 灵币！（本周剩余 %d 次，周一 05:00 自动刷新）", granted, rem),
+		"profile":             prof,
 	})
 }
 
@@ -347,6 +352,24 @@ func (s *Server) handleEncyclopediaClaim(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, map[string]any{"code": 0, "profile": prof})
+}
+
+func (s *Server) handleEncyclopediaMilestone(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		PlayerID      uint64 `json:"player_id"`
+		TargetSpecies int    `json:"target_species"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	prof, msg, err := s.store.ClaimCodexMilestone(req.PlayerID, req.TargetSpecies)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	s.manager.RefreshLiveSeatCosmetics(req.PlayerID)
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
 
 func (s *Server) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
@@ -607,11 +630,27 @@ func (s *Server) handleMonetizationUnlockPassBook(w http.ResponseWriter, r *http
 		return
 	}
 	var req struct {
-		PlayerID uint64 `json:"player_id"`
-		BookID   string `json:"book_id"`
+		PlayerID        uint64 `json:"player_id"`
+		BookID          string `json:"book_id"`
+		ClientRequestID string `json:"client_request_id"`
+		PlatformChannel string `json:"platform_channel"`
+		ReceiptToken    string `json:"receipt_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
 		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	if rec, prof, dup := s.store.LookupIdempotentOrder(req.PlayerID, req.ClientRequestID); dup {
+		if rec.PlayerID != req.PlayerID {
+			writeJSON(w, map[string]any{"code": 409, "error": "client_request_id 冲突"})
+			return
+		}
+		writeJSON(w, map[string]any{"code": 0, "idempotent_replay": true, "message": rec.Message, "profile": prof})
+		return
+	}
+	rHash, rErr := player.VerifyPurchaseReceipt(req.PlatformChannel, req.BookID, req.ReceiptToken, s.cfg.RequireReceipt)
+	if rErr != nil {
+		writeJSON(w, map[string]any{"code": 402, "error": rErr.Error()})
 		return
 	}
 	prof, msg, err := s.store.UnlockTravelPassBookDeluxe(req.PlayerID, req.BookID)
@@ -619,6 +658,10 @@ func (s *Server) handleMonetizationUnlockPassBook(w http.ResponseWriter, r *http
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
 	}
+	s.store.RecordIdempotentOrder(player.PaymentOrderRecord{
+		RequestID: req.ClientRequestID, PlayerID: req.PlayerID, Action: "unlock_pass_book",
+		TargetID: req.BookID, Channel: req.PlatformChannel, ReceiptHash: rHash, Message: msg,
+	})
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
 
@@ -652,11 +695,27 @@ func (s *Server) handleMonetizationBuyLightCard(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req struct {
-		PlayerID uint64 `json:"player_id"`
-		PlanID   string `json:"plan_id"`
+		PlayerID        uint64 `json:"player_id"`
+		PlanID          string `json:"plan_id"`
+		ClientRequestID string `json:"client_request_id"`
+		PlatformChannel string `json:"platform_channel"`
+		ReceiptToken    string `json:"receipt_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
 		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	if rec, prof, dup := s.store.LookupIdempotentOrder(req.PlayerID, req.ClientRequestID); dup {
+		if rec.PlayerID != req.PlayerID {
+			writeJSON(w, map[string]any{"code": 409, "error": "client_request_id 冲突"})
+			return
+		}
+		writeJSON(w, map[string]any{"code": 0, "idempotent_replay": true, "message": rec.Message, "profile": prof})
+		return
+	}
+	rHash, rErr := player.VerifyPurchaseReceipt(req.PlatformChannel, req.PlanID, req.ReceiptToken, s.cfg.RequireReceipt)
+	if rErr != nil {
+		writeJSON(w, map[string]any{"code": 402, "error": rErr.Error()})
 		return
 	}
 	prof, msg, err := s.store.BuyLightCard(req.PlayerID, req.PlanID)
@@ -664,6 +723,10 @@ func (s *Server) handleMonetizationBuyLightCard(w http.ResponseWriter, r *http.R
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
 	}
+	s.store.RecordIdempotentOrder(player.PaymentOrderRecord{
+		RequestID: req.ClientRequestID, PlayerID: req.PlayerID, Action: "buy_light_card",
+		TargetID: req.PlanID, Channel: req.PlatformChannel, ReceiptHash: rHash, Message: msg,
+	})
 	s.manager.RefreshLiveSeatCosmetics(req.PlayerID)
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
@@ -674,12 +737,28 @@ func (s *Server) handleMonetizationBuyChoiceBox(w http.ResponseWriter, r *http.R
 		return
 	}
 	var req struct {
-		PlayerID    uint64 `json:"player_id"`
-		BoxID       string `json:"box_id"`
-		ChosenIndex int    `json:"chosen_index"`
+		PlayerID        uint64 `json:"player_id"`
+		BoxID           string `json:"box_id"`
+		ChosenIndex     int    `json:"chosen_index"`
+		ClientRequestID string `json:"client_request_id"`
+		PlatformChannel string `json:"platform_channel"`
+		ReceiptToken    string `json:"receipt_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
 		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	if rec, prof, dup := s.store.LookupIdempotentOrder(req.PlayerID, req.ClientRequestID); dup {
+		if rec.PlayerID != req.PlayerID {
+			writeJSON(w, map[string]any{"code": 409, "error": "client_request_id 冲突"})
+			return
+		}
+		writeJSON(w, map[string]any{"code": 0, "idempotent_replay": true, "message": rec.Message, "profile": prof})
+		return
+	}
+	rHash, rErr := player.VerifyPurchaseReceipt(req.PlatformChannel, req.BoxID, req.ReceiptToken, s.cfg.RequireReceipt)
+	if rErr != nil {
+		writeJSON(w, map[string]any{"code": 402, "error": rErr.Error()})
 		return
 	}
 	prof, msg, err := s.store.BuyChoiceBox(req.PlayerID, req.BoxID, req.ChosenIndex, time.Now().UnixMilli())
@@ -687,6 +766,17 @@ func (s *Server) handleMonetizationBuyChoiceBox(w http.ResponseWriter, r *http.R
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
 	}
+	var grantedCosmetic string
+	for _, cb := range player.SeasonalChoiceBoxCatalog {
+		if cb.ID == req.BoxID && req.ChosenIndex >= 0 && req.ChosenIndex < len(cb.ChoiceIDs) {
+			grantedCosmetic = cb.ChoiceIDs[req.ChosenIndex]
+			break
+		}
+	}
+	s.store.RecordIdempotentOrder(player.PaymentOrderRecord{
+		RequestID: req.ClientRequestID, PlayerID: req.PlayerID, Action: "buy_choice_box",
+		TargetID: req.BoxID, GrantedItemID: grantedCosmetic, Channel: req.PlatformChannel, ReceiptHash: rHash, Message: msg,
+	})
 	s.manager.RefreshLiveSeatCosmetics(req.PlayerID)
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
@@ -774,9 +864,24 @@ func (s *Server) handleMonetizationUnlockEntitlement(w http.ResponseWriter, r *h
 		PlayerID        uint64 `json:"player_id"`
 		EntitlementID   string `json:"entitlement_id"`
 		PlatformChannel string `json:"platform_channel"`
+		ClientRequestID string `json:"client_request_id"`
+		ReceiptToken    string `json:"receipt_token"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
 		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	if rec, prof, dup := s.store.LookupIdempotentOrder(req.PlayerID, req.ClientRequestID); dup {
+		if rec.PlayerID != req.PlayerID {
+			writeJSON(w, map[string]any{"code": 409, "error": "client_request_id 冲突"})
+			return
+		}
+		writeJSON(w, map[string]any{"code": 0, "idempotent_replay": true, "message": rec.Message, "profile": prof})
+		return
+	}
+	rHash, rErr := player.VerifyPurchaseReceipt(req.PlatformChannel, req.EntitlementID, req.ReceiptToken, s.cfg.RequireReceipt)
+	if rErr != nil {
+		writeJSON(w, map[string]any{"code": 402, "error": rErr.Error()})
 		return
 	}
 	prof, msg, err := s.store.UnlockEntitlement(req.PlayerID, req.EntitlementID, req.PlatformChannel)
@@ -784,8 +889,77 @@ func (s *Server) handleMonetizationUnlockEntitlement(w http.ResponseWriter, r *h
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
 	}
+	s.store.RecordIdempotentOrder(player.PaymentOrderRecord{
+		RequestID: req.ClientRequestID, PlayerID: req.PlayerID, Action: "unlock_entitlement",
+		TargetID: req.EntitlementID, Channel: req.PlatformChannel, ReceiptHash: rHash, Message: msg,
+	})
 	s.manager.RefreshLiveSeatCosmetics(req.PlayerID)
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleMonetizationPaymentReversal(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.InternalKey != "" && r.Header.Get("X-Internal-Key") != s.cfg.InternalKey {
+		writeJSON(w, map[string]any{"code": 401, "error": "unauthorized internal key"})
+		return
+	}
+	var req struct {
+		ClientRequestID string `json:"client_request_id"`
+		Reason          string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ClientRequestID == "" {
+		writeJSON(w, map[string]any{"code": 400, "error": "client_request_id is required"})
+		return
+	}
+	prof, msg, err := s.store.ReversePaymentOrder(req.ClientRequestID, req.Reason)
+	if err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	s.manager.RefreshLiveSeatCosmetics(prof.PlayerID)
+	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
+}
+
+func (s *Server) handleSetRoomTheme(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		PlayerID uint64 `json:"player_id"`
+		RoomID   uint64 `json:"room_id"`
+		ThemeID  string `json:"theme_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
+		return
+	}
+	roomID := s.manager.FindPlayerRoomID(req.PlayerID, req.RoomID)
+	if roomID == 0 {
+		writeJSON(w, map[string]any{"code": 400, "error": "当前未在渔桌内，请先入桌再切换全桌主题"})
+		return
+	}
+	ownerName, allowed := s.store.CanUseTableRoomTheme(req.PlayerID, req.ThemeID)
+	if !allowed {
+		writeJSON(w, map[string]any{"code": 403, "error": "需拥有该主题、正在 1 小时免费试穿、持有仙渔轻享卡或开黑支持者 DLC 才可切换全桌主题"})
+		return
+	}
+	if err := s.manager.SetRoomSharedTheme(roomID, req.PlayerID, req.ThemeID, ownerName); err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		return
+	}
+	label := "默认海景"
+	switch req.ThemeID {
+	case "cos_room_spring_banquet":
+		label = "新春聚宝海宴"
+	case "cos_room_dragon_palace_feast":
+		label = "东海龙宫盛宴"
+	}
+	writeJSON(w, map[string]any{
+		"code":     0,
+		"room_id":  roomID,
+		"theme_id": req.ThemeID,
+		"message":  fmt.Sprintf("已为全桌切换共享主题为【%s】（0 数值加成，同桌好友即时可见）！", label),
+	})
 }
 
 func (s *Server) handleTournamentCatalog(w http.ResponseWriter, r *http.Request) {
@@ -871,6 +1045,8 @@ type joinSeaHTTPReq struct {
 	SeaZone         uint32 `json:"sea_zone"`
 	PreferredRoomID uint64 `json:"preferred_room_id"`
 	RotationMode    uint32 `json:"rotation_mode"`
+	PrivateRoom     bool   `json:"private_room"`
+	AllowBots       *bool  `json:"allow_bots,omitempty"`
 }
 
 type joinSeaHTTPResp struct {
@@ -879,6 +1055,9 @@ type joinSeaHTTPResp struct {
 	RoomID            uint64 `json:"room_id"`
 	SeaZone           uint32 `json:"sea_zone"`
 	SeatIndex         uint32 `json:"seat_index"`
+	IsPrivate         bool   `json:"is_private"`
+	IsHost            bool   `json:"is_host"`
+	AllowBots         bool   `json:"allow_bots"`
 	BattleHost        string `json:"battle_host"`
 	BattleTCPPort     uint32 `json:"battle_tcp_port"`
 	BattleWSPort      uint32 `json:"battle_ws_port"`
@@ -909,23 +1088,30 @@ func (s *Server) handleJoinSeaHTTP(w http.ResponseWriter, r *http.Request) {
 	if body.PlayerID == 0 {
 		body.PlayerID = uint64(time.Now().UnixNano() & 0x7FFFFFFF)
 	}
-	res, err := s.manager.AllocateSeat(r.Context(), &fishingpb.JoinSeaRequest{
+	res, err := s.manager.AllocateSeatWithOptions(r.Context(), &fishingpb.JoinSeaRequest{
 		PlayerId:        body.PlayerID,
 		DisplayName:     body.DisplayName,
 		PortraitIndex:   body.PortraitIndex,
 		SeaZone:         fishingpb.FishingSeaZone(body.SeaZone),
 		PreferredRoomId: body.PreferredRoomID,
 		RotationMode:    fishingpb.RotationMode(body.RotationMode),
+	}, room.JoinRoomOptions{
+		PrivateRoom: body.PrivateRoom,
+		AllowBots:   body.AllowBots,
 	}, s.cfg.PublicHost, s.TCPPort(), s.WSPort())
 	if err != nil {
 		writeJSON(w, joinSeaHTTPResp{Code: 500, Error: err.Error()})
 		return
 	}
+	isPriv, hostID, allowBots := s.manager.GetRoomMeta(res.RoomId)
 	writeJSON(w, joinSeaHTTPResp{
 		Code:              0,
 		RoomID:            res.RoomId,
 		SeaZone:           uint32(res.SeaZone),
 		SeatIndex:         res.SeatIndex,
+		IsPrivate:         isPriv,
+		IsHost:            hostID == body.PlayerID,
+		AllowBots:         allowBots,
 		BattleHost:        res.BattleHost,
 		BattleTCPPort:     res.BattleTcpPort,
 		BattleWSPort:      res.BattleWsPort,

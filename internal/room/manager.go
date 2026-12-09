@@ -145,11 +145,16 @@ type Room struct {
 	swords          map[uint64]*swordRecord
 	redPackets      map[uint64]*redPacketRecord
 	activeBounty    *fishingpb.TableBountyInfo
-	activeBond      *fishingpb.FactionBondInfo
-	activeRace      *fishingpb.FishingRaceState
-	tournament      *tournamentRoomState
-	rotation        *rotationRoomState
-	frozenUntilMs   uint64
+	activeBond         *fishingpb.FactionBondInfo
+	activeRace         *fishingpb.FishingRaceState
+	tournament         *tournamentRoomState
+	rotation           *rotationRoomState
+	isPrivate          bool
+	hostPlayerID       uint64
+	allowBots          bool
+	hostRoomThemeID    string
+	hostRoomThemeOwner string
+	frozenUntilMs      uint64
 	waveCount       uint64
 	rng             *rand.Rand
 	nextFishID      uint64
@@ -214,7 +219,7 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 	m.mu.Lock()
 	rooms := make([]*Room, 0, len(m.rooms))
 	for _, r := range m.rooms {
-		if r.tournament != nil {
+		if r.tournament != nil || r.isPrivate {
 			continue
 		}
 		if seaFilter == 0 || uint32(r.seaCfg.Zone) == seaFilter {
@@ -247,7 +252,29 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 	return out
 }
 
+// JoinRoomOptions controls optional private friend table creation and AI companion fill.
+type JoinRoomOptions struct {
+	PrivateRoom bool
+	AllowBots   *bool
+}
+
+func (m *Manager) GetRoomMeta(roomID uint64) (isPrivate bool, hostPlayerID uint64, allowBots bool) {
+	m.mu.Lock()
+	r, ok := m.rooms[roomID]
+	m.mu.Unlock()
+	if !ok {
+		return false, 0, true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.isPrivate, r.hostPlayerID, r.allowBots
+}
+
 func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaRequest, host string, tcpPort, wsPort uint32) (*fishingpb.JoinSeaResponse, error) {
+	return m.AllocateSeatWithOptions(ctx, req, JoinRoomOptions{}, host, tcpPort, wsPort)
+}
+
+func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.JoinSeaRequest, opts JoinRoomOptions, host string, tcpPort, wsPort uint32) (*fishingpb.JoinSeaResponse, error) {
 	if req == nil || req.PlayerId == 0 {
 		return nil, errors.New("player_id is required")
 	}
@@ -282,11 +309,14 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		if r.tournament != nil {
 			continue
 		}
+		if opts.PrivateRoom && req.PreferredRoomId == 0 {
+			break // Explicitly creating a fresh private friend room
+		}
 		r.mu.Lock()
 		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 			if r.seats[i].occupied && r.seats[i].playerID == req.PlayerId &&
 				(req.PreferredRoomId == 0 || r.id == req.PreferredRoomId) &&
-				r.seaCfg.Zone == seaZone && r.rotationModeLocked() == desiredRot {
+				(req.PreferredRoomId != 0 || (r.seaCfg.Zone == seaZone && r.rotationModeLocked() == desiredRot && !r.isPrivate)) {
 				chosen = r
 				seatIdx = i
 				break
@@ -335,7 +365,7 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		}
 	}
 
-	if chosen == nil {
+	if chosen == nil && !opts.PrivateRoom {
 		nowMs := m.nowMs()
 		// Smart tier/cannon-proximity room ranking (prefers close power rooms with live humans, zero queue deadlock)
 		type roomCand struct {
@@ -344,7 +374,7 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 		}
 		var cands []roomCand
 		for _, r := range m.rooms {
-			if r.tournament != nil || r.seaCfg.Zone != seaZone {
+			if r.tournament != nil || r.isPrivate || r.seaCfg.Zone != seaZone {
 				continue
 			}
 			r.mu.Lock()
@@ -403,14 +433,21 @@ func (m *Manager) AllocateSeat(ctx context.Context, req *fishingpb.JoinSeaReques
 	if chosen == nil {
 		id := m.nextRoomID.Add(1)
 		nowMs := m.nowMs()
+		allowBots := true
+		if opts.AllowBots != nil {
+			allowBots = *opts.AllowBots
+		}
 		r := &Room{
-			id:         id,
-			seaCfg:     cfg,
-			fishes:     make(map[uint64]*fishRecord),
-			bullets:    make(map[uint64]*bulletRecord),
-			swords:     make(map[uint64]*swordRecord),
-			redPackets: make(map[uint64]*redPacketRecord),
-			rng:        rand.New(rand.NewSource(time.Now().UnixNano() + int64(id))),
+			id:           id,
+			seaCfg:       cfg,
+			isPrivate:    opts.PrivateRoom,
+			hostPlayerID: req.PlayerId,
+			allowBots:    allowBots,
+			fishes:       make(map[uint64]*fishRecord),
+			bullets:      make(map[uint64]*bulletRecord),
+			swords:       make(map[uint64]*swordRecord),
+			redPackets:   make(map[uint64]*redPacketRecord),
+			rng:          rand.New(rand.NewSource(time.Now().UnixNano() + int64(id))),
 		}
 		r.initRotationLocked(nowMs, desiredRot)
 		r.reserveSeatLocked(0, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
@@ -2133,6 +2170,10 @@ func (r *Room) buildSnapshotLocked(nowMs uint64, mgr *Manager) *fishingpb.Fishin
 	}
 	if r.tournament != nil {
 		snap.ActiveTournament = r.buildTournamentProtoLocked(r.tournament.lastPhase, r.tournament.headline, nil)
+	}
+	if r.hostRoomThemeID != "" {
+		snap.SharedRoomThemeId = r.hostRoomThemeID
+		snap.SharedRoomThemeOwner = r.hostRoomThemeOwner
 	}
 	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
 		if r.seats[i].occupied {

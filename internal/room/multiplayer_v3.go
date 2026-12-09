@@ -678,6 +678,58 @@ func (m *Manager) TriggerTableCelebration(roomID, playerID uint64, cel *player.T
 	return rpID, nil
 }
 
+// SetRoomSharedTheme switches the live 4-player shared visual room theme mid-match
+// and broadcasts the update immediately to every seat (used by theme owners, Light Card & Steam DLC hosts).
+func (m *Manager) SetRoomSharedTheme(roomID, playerID uint64, themeID, ownerName string) error {
+	m.mu.Lock()
+	r, ok := m.rooms[roomID]
+	m.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("房间 #%d 不存在或已结束", roomID)
+	}
+	nowMs := m.nowMs()
+	r.mu.Lock()
+	seatIdx := uint32(MaxSeatsPerRoom)
+	for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+		if r.seats[i].occupied && r.seats[i].playerID == playerID {
+			seatIdx = i
+			break
+		}
+	}
+	if seatIdx >= MaxSeatsPerRoom {
+		r.mu.Unlock()
+		return fmt.Errorf("您当前不在房间 #%d 内", roomID)
+	}
+	if ownerName == "" {
+		ownerName = r.seats[seatIdx].displayName
+	}
+	r.hostRoomThemeID = themeID
+	r.hostRoomThemeOwner = ownerName
+	r.seats[seatIdx].roomThemeID = themeID
+	seatUpd := &fishingpb.FishingSeatUpdate{
+		RoomId:       r.id,
+		SeatIndex:    seatIdx,
+		Occupied:     true,
+		Seat:         r.seats[seatIdx].toProto(seatIdx),
+		ServerTimeMs: nowMs,
+	}
+	emoteMsg := &fishingpb.FishingEmoteBroadcast{
+		RoomId:       r.id,
+		SeatIndex:    seatIdx,
+		PlayerId:     playerID,
+		DisplayName:  ownerName,
+		EmoteId:      "theme:" + themeID,
+		Text:         ownerName,
+		ServerTimeMs: nowMs,
+	}
+	targets := r.allSendersLocked()
+	r.mu.Unlock()
+
+	broadcast(targets, seatUpd)
+	broadcast(targets, emoteMsg)
+	return nil
+}
+
 // RefreshLiveSeatCosmetics pushes updated equipped/trial cosmetics to a player's active table seat.
 func (m *Manager) RefreshLiveSeatCosmetics(playerID uint64) {
 	frameID, roomThemeID, titleBadge := m.store.GetEquippedCosmetics(playerID)

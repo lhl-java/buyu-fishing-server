@@ -68,8 +68,8 @@ func (r *Room) evictOneBotLocked(nowMs uint64) (uint32, bool, *fishingpb.Fishing
 // reconcileBotsLocked maintains lively AI table companions when only 1 human is playing,
 // immediately yields seats when a 2nd human joins, and clears all bots when the room is empty.
 func (r *Room) reconcileBotsLocked(nowMs uint64) ([]*fishingpb.FishingSeatUpdate, *fishingpb.FishingFactionBondUpdate) {
-	// Fair tournaments manage their own 4-seat bracket across rounds
-	if r.tournament != nil {
+	// Fair tournaments manage their own 4-seat bracket across rounds; private friend rooms with bots disabled keep seats empty for friends
+	if r.tournament != nil || !r.allowBots {
 		return nil, nil
 	}
 	humans, bots := r.countSeatsLocked()

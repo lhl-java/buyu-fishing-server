@@ -225,6 +225,7 @@ type MonetizationCatalogPayload struct {
 	TableCelebrations     []TableCelebrationItem     `json:"table_celebrations"`
 	VoluntaryAdPlacements []VoluntaryAdPlacementSpec `json:"voluntary_ad_placements"`
 	Entitlements          []EntitlementOffer         `json:"entitlements"`
+	CodexMilestones       []CodexMilestoneSpec       `json:"codex_milestones"`
 	AdDailyCap            int                        `json:"voluntary_ad_daily_cap"`
 	AdWeeklyCap           int                        `json:"voluntary_ad_weekly_cap"`
 	CelebrationWeeklyCap  int64                      `json:"celebration_weekly_recv_cap"`
@@ -409,6 +410,42 @@ var CosmeticCatalog = []CosmeticItem{
 		StatBonus:      "0 数值加成（全桌共享视觉）",
 		SharedForTable: true,
 		TrialSupported: true,
+	},
+	// 36-Fish Encyclopedia Collector Free 0-Stat Milestone Cosmetics
+	{
+		ID:             "cos_title_fish_scholar",
+		Slot:           "title",
+		Title:          "图鉴称号 · 灵海博物客",
+		Description:    "图鉴收集 12 种灵鱼免费获赠的永久称号，0 数值加成",
+		IconID:         "icons/book",
+		Currency:       "free_codex",
+		Price:          0,
+		StatBonus:      "0 数值加成（图鉴免费里程碑）",
+		BadgeText:      "灵海博物客",
+		TrialSupported: false,
+	},
+	{
+		ID:             "cos_frame_coral_collector",
+		Slot:           "frame",
+		Title:          "图鉴头像框 · 珊瑚御海框",
+		Description:    "图鉴收集 24 种灵鱼免费获赠的永久祥瑞头像框，0 数值加成",
+		IconID:         "icons/pearl",
+		Currency:       "free_codex",
+		Price:          0,
+		StatBonus:      "0 数值加成（图鉴免费里程碑）",
+		TrialSupported: false,
+	},
+	{
+		ID:             "cos_title_sea_encyclopedia",
+		Slot:           "title",
+		Title:          "全图鉴称号 · 四海图鉴宗师",
+		Description:    "集齐全部 36 种灵鱼免费获赠的荣耀称号，0 数值加成",
+		IconID:         "icons/achievement",
+		Currency:       "free_codex",
+		Price:          0,
+		StatBonus:      "0 数值加成（全图鉴免费荣誉）",
+		BadgeText:      "四海图鉴宗师",
+		TrialSupported: false,
 	},
 }
 
@@ -843,6 +880,14 @@ func ValidateEthicalMonetizationInvariants() error {
 			}
 		}
 	}
+	for _, cm := range CodexMilestoneCatalog {
+		if cm.CombatBonus != 0 {
+			return fmt.Errorf("codex milestone %d violates combat_bonus == 0", cm.TargetSpecies)
+		}
+		if findCosmetic(cm.CosmeticID) == nil {
+			return fmt.Errorf("codex milestone %d references unknown cosmetic %s", cm.TargetSpecies, cm.CosmeticID)
+		}
+	}
 	return nil
 }
 
@@ -911,6 +956,7 @@ func BuildMonetizationCatalogForChannel(channelMode string, nowMs int64) Monetiz
 		TableCelebrations:     celebrations,
 		VoluntaryAdPlacements: adPlacements,
 		Entitlements:          entitlements,
+		CodexMilestones:       CodexMilestoneCatalog,
 		AdDailyCap:            VoluntaryAdDailyCap,
 		AdWeeklyCap:           VoluntaryAdWeeklyCap,
 		CelebrationWeeklyCap:  CelebrationWeeklyRecvCapCoins,
@@ -1191,6 +1237,8 @@ func (s *Store) BuyCosmetic(playerID uint64, cosmeticID string) (Profile, string
 		return cloneProfile(p), fmt.Sprintf("您已拥有「%s」，已自动为您佩戴！", item.Title), nil
 	}
 	switch item.Currency {
+	case "free_codex":
+		return Profile{}, "", errors.New("该纯外观为图鉴收集免费里程碑奖励，无需购买，解锁对应鱼种即可在图鉴中免费领取！")
 	case "jade":
 		if p.Jade < item.Price {
 			return Profile{}, "", fmt.Errorf("灵玉不足（需要 %d 灵玉）", item.Price)
@@ -1847,6 +1895,8 @@ func (s *Store) GiftCosmeticWithID(senderID, recipientID uint64, targetID, greet
 	}
 
 	switch item.Currency {
+	case "free_codex":
+		return Profile{}, "", "", errors.New("该纯外观为图鉴收集免费里程碑专属，无法赠送，解锁鱼种即可免费领取！")
 	case "jade":
 		if sender.Jade < item.Price {
 			return Profile{}, "", "", fmt.Errorf("灵玉不足（赠礼需 %d 灵玉）", item.Price)

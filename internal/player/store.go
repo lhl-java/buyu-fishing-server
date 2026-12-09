@@ -125,9 +125,13 @@ type Profile struct {
 	BossKills      uint32                        `json:"boss_kills"`
 	SkillCasts     uint32                        `json:"skill_casts"`
 	BiggestCatch      int64                         `json:"biggest_catch"`
-	SignInDaysDone    int                           `json:"signin_days_done"`
-	ReliefDay         string                        `json:"relief_day,omitempty"`
-	ReliefClaimsToday int                           `json:"relief_claims_today"`
+	SignInDaysDone         int                           `json:"signin_days_done"`
+	ReliefDay              string                        `json:"relief_day,omitempty"`
+	ReliefClaimsToday      int                           `json:"relief_claims_today"`
+	ReliefWeekStartMs      uint64                        `json:"relief_week_start_ms,omitempty"`
+	ReliefClaimsThisWeek   int                           `json:"relief_claims_this_week,omitempty"`
+	WeeklyGoalWeekStartMs  uint64                        `json:"weekly_goal_week_start_ms,omitempty"`
+	CodexMilestonesClaimed []int                         `json:"codex_milestones_claimed,omitempty"`
 	Cannons           []CannonState                 `json:"cannons"`
 	Bag            map[string]uint32             `json:"bag"`
 	BagList        []BagItemEntry                `json:"bag_list"` // Unity JsonUtility-compatible flat array
@@ -203,6 +207,7 @@ type Store struct {
 	players    map[uint64]*Profile
 	presence   map[uint64]OnlinePresence
 	giftLog    map[string]GiftLedgerEntry
+	orders     map[string]*PaymentOrderRecord
 	nextMailID atomic.Uint64
 	nextGiftID atomic.Uint64
 }
@@ -235,6 +240,7 @@ func NewStore(savePath string) *Store {
 		players:  make(map[uint64]*Profile),
 		presence: make(map[uint64]OnlinePresence),
 		giftLog:  make(map[string]GiftLedgerEntry),
+		orders:   make(map[string]*PaymentOrderRecord),
 	}
 	s.nextMailID.Store(100)
 	s.nextGiftID.Store(1000)
@@ -302,13 +308,9 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 			"coin-pouch": 3,
 			"pearl":      2,
 		},
-		Encyclopedia: make(map[uint32]*EncyclopediaEntry),
-		DailyTasks: []TaskProgress{
-			{ID: "daily_shots_20", Title: "轻松试炮", Description: "随进随玩：在任意海域发射 20 发灵弹（不逼打卡）", Target: 20, RewardCoins: 2000, RewardShard: 5},
-			{ID: "daily_catch_15", Title: "渔获满舱", Description: "休闲游历：累计捕获 15 条灵鱼", Target: 15, RewardCoins: 3500, RewardShard: 10},
-			{ID: "daily_skill_3", Title: "仙法助兴", Description: "随手体验：释放 3 次捕鱼仙法技能", Target: 3, RewardCoins: 2500, RewardShard: 8},
-			{ID: "daily_boss_1", Title: "同桌共斗", Description: "好友同乐：参与击杀 1 次海域 Boss", Target: 1, RewardCoins: 10000, RewardShard: 25},
-		},
+		Encyclopedia:          make(map[uint32]*EncyclopediaEntry),
+		WeeklyGoalWeekStartMs: ResolveWeekStartMs(uint64(time.Now().UnixMilli())),
+		DailyTasks:            defaultWeeklyLeisureGoals(),
 		Achievements: []TaskProgress{
 			{ID: "ach_catch_50", Title: "灵海渔徒", Description: "生涯累计捕获 50 条鱼", Target: 50, RewardCoins: 8000, RewardShard: 15},
 			{ID: "ach_catch_300", Title: "四海仙渔", Description: "生涯累计捕获 300 条鱼", Target: 300, RewardCoins: 30000, RewardShard: 40},
@@ -368,6 +370,7 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 		ensureMonetizationFieldsLocked(p)
 		ensureTournamentProfileLocked(p)
 		ensureRotationProfileLocked(p)
+		ensureWeeklyGoalsLocked(p)
 		if name != "" && p.DisplayName == "" {
 			p.DisplayName = name
 		}
@@ -409,6 +412,7 @@ func (s *Store) RecordShot(playerID uint64) {
 		return
 	}
 	p.TotalShots++
+	ensureWeeklyGoalsLocked(p)
 	for i := range p.DailyTasks {
 		if p.DailyTasks[i].ID == "daily_shots_20" && p.DailyTasks[i].Current < p.DailyTasks[i].Target {
 			p.DailyTasks[i].Current++
@@ -424,6 +428,7 @@ func (s *Store) RecordSkillCast(playerID uint64) {
 		return
 	}
 	p.SkillCasts++
+	ensureWeeklyGoalsLocked(p)
 	for i := range p.DailyTasks {
 		if p.DailyTasks[i].ID == "daily_skill_3" && p.DailyTasks[i].Current < p.DailyTasks[i].Target {
 			p.DailyTasks[i].Current++
@@ -471,6 +476,7 @@ func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string
 		enc.BestReward = rewardCoins
 	}
 
+	ensureWeeklyGoalsLocked(p)
 	for i := range p.DailyTasks {
 		t := &p.DailyTasks[i]
 		switch t.ID {
@@ -955,12 +961,30 @@ func (s *Store) Ranking(tab string, limit int) []RankEntry {
 }
 
 const (
-	DailyReliefLimit      = 3
+	DailyReliefLimit      = 3  // Legacy constant kept for compatibility
+	WeeklyReliefLimit     = 21 // Anti-chore weekly safety pool (UTC+8 Monday 05:00 reset, 0 daily chore wording)
 	DailyReliefGrantCoins = int64(3000)
 	ReliefThresholdCoins  = int64(500)
 )
 
-// ClaimDailyRelief grants free subsidy coins (up to 3x/day) when player coins drop below 500.
+func defaultWeeklyLeisureGoals() []TaskProgress {
+	return []TaskProgress{
+		{ID: "daily_shots_20", Title: "本周轻松试炮", Description: "随进随玩：本周任意海域发射 20 发灵弹（周一 05:00 刷新，绝不逼每日打卡）", Target: 20, RewardCoins: 2000, RewardShard: 5},
+		{ID: "daily_catch_15", Title: "本周渔获满舱", Description: "休闲游历：本周累计捕获 15 条灵鱼（随打随领）", Target: 15, RewardCoins: 3500, RewardShard: 10},
+		{ID: "daily_skill_3", Title: "本周仙法助兴", Description: "随手体验：本周释放 3 次捕鱼仙法技能", Target: 3, RewardCoins: 2500, RewardShard: 8},
+		{ID: "daily_boss_1", Title: "本周同桌共斗", Description: "好友同乐：本周参与击杀 1 次海域 Boss", Target: 1, RewardCoins: 10000, RewardShard: 25},
+	}
+}
+
+func ensureWeeklyGoalsLocked(p *Profile) {
+	wk := ResolveWeekStartMs(uint64(time.Now().UnixMilli()))
+	if p.WeeklyGoalWeekStartMs != wk || len(p.DailyTasks) == 0 {
+		p.WeeklyGoalWeekStartMs = wk
+		p.DailyTasks = defaultWeeklyLeisureGoals()
+	}
+}
+
+// ClaimDailyRelief grants free subsidy coins (up to 21x/week pooled, zero daily chore wording) when coins drop below 500.
 func (s *Store) ClaimDailyRelief(playerID uint64) (Profile, int64, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -969,21 +993,23 @@ func (s *Store) ClaimDailyRelief(playerID uint64) (Profile, int64, int, error) {
 		p = s.newDefaultProfileLocked(playerID, "", 0)
 		s.players[playerID] = p
 	}
-	today := time.Now().Format("2006-01-02")
-	if p.ReliefDay != today {
-		p.ReliefDay = today
+	wk := ResolveWeekStartMs(uint64(time.Now().UnixMilli()))
+	if p.ReliefWeekStartMs != wk {
+		p.ReliefWeekStartMs = wk
+		p.ReliefClaimsThisWeek = 0
 		p.ReliefClaimsToday = 0
 	}
 	if p.Coins >= ReliefThresholdCoins {
-		return cloneProfile(p), 0, DailyReliefLimit - p.ReliefClaimsToday, fmt.Errorf("当前灵币充足（≥%d），无需领取救济金", ReliefThresholdCoins)
+		return cloneProfile(p), 0, WeeklyReliefLimit - p.ReliefClaimsThisWeek, fmt.Errorf("当前灵币充足（≥%d），无需领取灵泉救济金", ReliefThresholdCoins)
 	}
-	if p.ReliefClaimsToday >= DailyReliefLimit {
-		return cloneProfile(p), 0, 0, fmt.Errorf("今日 %d 次免费灵泉救济金已领完，明日刷新或可打开背包钱袋", DailyReliefLimit)
+	if p.ReliefClaimsThisWeek >= WeeklyReliefLimit {
+		return cloneProfile(p), 0, 0, fmt.Errorf("本周 %d 次免费灵泉救济已领完，周一 05:00 自动刷新或可打开背包使用钱袋", WeeklyReliefLimit)
 	}
-	p.ReliefClaimsToday++
+	p.ReliefClaimsThisWeek++
+	p.ReliefClaimsToday = p.ReliefClaimsThisWeek
 	p.Coins += DailyReliefGrantCoins
 	s.persistLocked()
-	return cloneProfile(p), DailyReliefGrantCoins, DailyReliefLimit - p.ReliefClaimsToday, nil
+	return cloneProfile(p), DailyReliefGrantCoins, WeeklyReliefLimit - p.ReliefClaimsThisWeek, nil
 }
 
 func cloneProfile(p *Profile) Profile {

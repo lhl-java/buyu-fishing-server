@@ -23,6 +23,7 @@ func main() {
 	platformURL := flag.String("platform-url", "", "Optional xuanming-server-mmo platform ledger base URL")
 	platformKey := flag.String("platform-key", "", "Optional internal API key for platform ledger")
 	channelMode := flag.String("channel-mode", "", "Optional store compliance mode: standard | cn_no_isbn_minigame | steam_pc")
+	requireReceipt := flag.Bool("require-receipt", false, "Require signed platform purchase receipt tokens on live monetization endpoints")
 	flag.Parse()
 
 	var bridge platform.Bridge
@@ -43,8 +44,9 @@ func main() {
 		TicketSecret: *secret,
 		InternalKey:  *platformKey,
 		SavePath:     *savePath,
-		ChannelMode:  *channelMode,
-		Platform:     bridge,
+		ChannelMode:    *channelMode,
+		RequireReceipt: *requireReceipt,
+		Platform:       bridge,
 	})
 	if err := sv.Start(); err != nil {
 		log.Fatalf("buyu-fishing-server failed to start: %v", err)
