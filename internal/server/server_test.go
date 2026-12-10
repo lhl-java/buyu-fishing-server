@@ -1739,3 +1739,362 @@ func TestPrivateFriendRoomLiveThemeIdempotentReceiptAndCodexMilestones(t *testin
 		t.Fatalf("expected weekly relief pool remaining=%d, got %+v", player.WeeklyReliefLimit-1, rel)
 	}
 }
+
+func TestStoreRestartPersistenceForOrdersGiftsAndProfiles(t *testing.T) {
+	saveFile := t.TempDir() + "/players.json"
+
+	// Boot 1: purchase Light Card with idempotent client_request_id + send a cosmetic gift
+	sv1 := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+		SavePath:   saveFile,
+	})
+	if err := sv1.Start(); err != nil {
+		t.Fatalf("start sv1: %v", err)
+	}
+	base1 := "http://" + sv1.HTTPAddr()
+	postJSON(t, base1+"/api/player/login", map[string]any{"player_id": 72001, "display_name": "持久化房主"})
+	lc := postJSON(t, base1+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 72001, "plan_id": "light_card_monthly", "client_request_id": "persist-lc-72001",
+	})
+	if lc["code"].(float64) != 0 {
+		t.Fatalf("boot1 buy light card failed: %+v", lc)
+	}
+	jadeAfterBuy := int64(lc["profile"].(map[string]any)["jade"].(float64))
+
+	gift := postJSON(t, base1+"/api/monetization/gift-cosmetic", map[string]any{
+		"sender_id": 72001, "recipient_id": 72002, "cosmetic_id": "cos_frame_fortune_gold", "greeting": "重启不丢账！",
+	})
+	if gift["code"].(float64) != 0 || gift["gift_id"].(string) == "" {
+		t.Fatalf("boot1 gift cosmetic failed: %+v", gift)
+	}
+	giftID := gift["gift_id"].(string)
+	sv1.Close()
+
+	// Boot 2: reload from the exact same savePath -> verify idempotency replay, payment-reversal, and gift revocation all survive restart!
+	sv2 := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+		SavePath:   saveFile,
+	})
+	if err := sv2.Start(); err != nil {
+		t.Fatalf("start sv2: %v", err)
+	}
+	defer sv2.Close()
+	base2 := "http://" + sv2.HTTPAddr()
+
+	// 1. Replaying the pre-restart client_request_id MUST NOT double-charge!
+	jadeBeforeReplay := sv2.Store().GetOrCreate(72001, "", 0).Jade
+	if jadeBeforeReplay != jadeAfterBuy-60 { // 60 jade spent on gift
+		t.Fatalf("expected persisted jade %d after restart, got %d", jadeAfterBuy-60, jadeBeforeReplay)
+	}
+	replay := postJSON(t, base2+"/api/monetization/buy-light-card", map[string]any{
+		"player_id": 72001, "plan_id": "light_card_monthly", "client_request_id": "persist-lc-72001",
+	})
+	if replay["code"].(float64) != 0 || !replay["idempotent_replay"].(bool) || int64(replay["profile"].(map[string]any)["jade"].(float64)) != jadeBeforeReplay {
+		t.Fatalf("expected post-restart idempotent replay without double charge, got %+v", replay)
+	}
+
+	// 2. Payment reversal & gift revocation both succeed across restart!
+	if rev := postJSON(t, base2+"/api/monetization/payment-reversal", map[string]any{
+		"client_request_id": "persist-lc-72001", "reason": "post-restart reversal",
+	}); rev["code"].(float64) != 0 {
+		t.Fatalf("post-restart payment-reversal failed: %+v", rev)
+	}
+	if sv2.Store().GetOrCreate(72001, "", 0).LightCardExpiresAtMs != 0 {
+		t.Fatalf("expected LightCard revoked after post-restart payment-reversal")
+	}
+	if revGift := postJSON(t, base2+"/api/monetization/revoke-gift", map[string]any{
+		"gift_id": giftID, "reason": "post-restart gift chargeback",
+	}); revGift["code"].(float64) != 0 {
+		t.Fatalf("post-restart revoke-gift failed: %+v", revGift)
+	}
+	if len(sv2.Store().GetOrCreate(72002, "", 0).OwnedCosmetics) != 0 {
+		t.Fatalf("expected recipient cosmetic reclaimed after post-restart revoke-gift")
+	}
+}
+
+func TestXuanmingBatch1WeeklyTideSeaSealBossExposeAndRotationModes(t *testing.T) {
+	// 1. Deterministic UTC+8 Monday 05:00 calendar math (5-week tide & 4-week rotation)
+	baseAnchor := player.FirstMonday05Utc8Ms
+	if got := player.ResolveWeeklyTideAffix(baseAnchor); got != 1 {
+		t.Fatalf("expected week 0 tide=1, got %d", got)
+	}
+	if got := player.ResolveWeeklyTideAffix(baseAnchor + player.WeekMs - 1); got != 1 {
+		t.Fatalf("expected 1ms before switch still tide=1, got %d", got)
+	}
+	if got := player.ResolveWeeklyTideAffix(baseAnchor + player.WeekMs); got != 2 {
+		t.Fatalf("expected week 1 tide=2, got %d", got)
+	}
+	if got := player.ResolveWeeklyTideAffix(baseAnchor + 5*player.WeekMs); got != 1 {
+		t.Fatalf("expected week 5 wrap tide=1, got %d", got)
+	}
+	if got := player.ResolveWeeklyRotationMode(baseAnchor + 3*player.WeekMs); got != 4 {
+		t.Fatalf("expected week 3 rotation=4, got %d", got)
+	}
+	if got := player.ResolveWeeklyRotationMode(baseAnchor + 4*player.WeekMs); got != 1 {
+		t.Fatalf("expected week 4 wrap rotation=1, got %d", got)
+	}
+
+	sv := server.New(server.Config{
+		HTTPAddr:   "127.0.0.1:0",
+		TCPAddr:    "127.0.0.1:0",
+		WSAddr:     "127.0.0.1:0",
+		PublicHost: "127.0.0.1",
+	})
+	sv.Manager().Deterministic = true
+	if err := sv.Start(); err != nil {
+		t.Fatalf("start server: %v", err)
+	}
+	defer sv.Close()
+	baseURL := "http://" + sv.HTTPAddr()
+
+	// 2. GET /api/gameplay/rotation + /api/player/login includes rotation catalog + POST /api/player/sea-seal (free 4-choose-1)
+	rotResp, err := http.Get(baseURL + "/api/gameplay/rotation")
+	if err != nil || rotResp.StatusCode != 200 {
+		t.Fatalf("GET /api/gameplay/rotation failed: err=%v", err)
+	}
+	var rotBody map[string]any
+	_ = json.NewDecoder(rotResp.Body).Decode(&rotBody)
+	_ = rotResp.Body.Close()
+	rotCat := rotBody["rotation"].(map[string]any)
+	if len(rotCat["weekly_tides"].([]any)) != 5 || len(rotCat["sea_seals"].([]any)) != 4 || len(rotCat["rotation_modes"].([]any)) != 4 {
+		t.Fatalf("unexpected rotation catalog lengths: %+v", rotCat)
+	}
+
+	login := postJSON(t, baseURL+"/api/player/login", map[string]any{"player_id": 70001, "display_name": "破招道尊", "portrait_index": 2})
+	if login["code"].(float64) != 0 || login["rotation"] == nil {
+		t.Fatalf("expected rotation catalog on login: %+v", login)
+	}
+	// Reject invalid seal ID 0 or 5, accept valid 2 (Spirit Surge)
+	if badSeal := postJSON(t, baseURL+"/api/player/sea-seal", map[string]any{"player_id": 70001, "seal_id": 5}); badSeal["code"].(float64) == 0 {
+		t.Fatalf("expected seal_id=5 rejection")
+	}
+	okSeal := postJSON(t, baseURL+"/api/player/sea-seal", map[string]any{"player_id": 70001, "seal_id": 2})
+	if okSeal["code"].(float64) != 0 || uint32(okSeal["profile"].(map[string]any)["equipped_sea_seal"].(float64)) != 2 {
+		t.Fatalf("expected equipped_sea_seal=2, got %+v", okSeal)
+	}
+
+	// 3. Boss Expose (+35% full parry vs +20% partial parry) + Parry Streak Stacks + Spirit Surge Sea Seal
+	j1 := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70001, "display_name": "破招道尊", "portrait_index": 2, "sea_zone": 1, "allow_bots": false,
+	})
+	room1 := uint64(j1["room_id"].(float64))
+	ws1 := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(j1["battle_ws_port"].(float64))))
+	defer ws1.conn.Close()
+	p1, _ := base64.StdEncoding.DecodeString(j1["ticket_payload"].(string))
+	s1, _ := base64.StdEncoding.DecodeString(j1["ticket_signature"].(string))
+	ws1.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: room1, PlayerId: 70001, DisplayName: "破招道尊", PortraitIndex: 2, TicketPayload: p1, TicketSignature: s1,
+	})
+	fv1 := ws1.readFrame(t)
+	var v1 fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fv1.Payload, &v1)
+	if !v1.Success || v1.Snapshot.WeeklyTideAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_NONE || v1.Snapshot.Seats[0].EquippedSeaSeal != fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE {
+		t.Fatalf("expected weekly tide affix & SEA_SEAL_SPIRIT_SURGE on snapshot, got affix=%v seal=%v",
+			v1.Snapshot.WeeklyTideAffix, v1.Snapshot.Seats[0].EquippedSeaSeal)
+	}
+
+	// Force Earth Rebound affix, spawn Boss, cast Guard (Spirit Surge gives 35% discount + 18 spirit energy), trigger Boss attack -> full table parry -> +35% Boss Expose!
+	sv.Manager().SetRoomWeeklyAffixForTest(room1, fishingpb.WeeklyTideAffix_TIDE_AFFIX_EARTH_REBOUND)
+	boss := sv.Manager().SpawnBossNow(room1)
+	if boss == nil {
+		t.Fatalf("failed to spawn boss")
+	}
+	_ = ws1.readFrame(t) // FishSpawnBatch
+
+	coinsBeforeGuard := v1.Snapshot.Seats[0].Coins
+	ws1.sendProto(t, &fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_GUARD})
+	var skGuard fishingpb.FishingSkillBroadcast
+	for {
+		fr := ws1.readFrame(t)
+		if fr.TypeName == "fishing.FishingSkillBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &skGuard)
+			break
+		}
+	}
+	// Guard base cost = 25; Spirit Surge 35% discount -> 25 * 65 / 100 = 16!
+	if coinsBeforeGuard-skGuard.RemainingCoins != 16 {
+		t.Fatalf("expected Spirit Surge Guard cost=16, got %d", coinsBeforeGuard-skGuard.RemainingCoins)
+	}
+	// Consume seatSync with +18 spirit energy
+	frSync := ws1.readFrame(t)
+	if frSync.TypeName != "fishing.FishingSeatUpdate" {
+		t.Fatalf("expected FishingSeatUpdate after Spirit Surge Guard, got %s", frSync.TypeName)
+	}
+	var suGuard fishingpb.FishingSeatUpdate
+	_ = proto.Unmarshal(frSync.Payload, &suGuard)
+	if suGuard.Seat.SpiritEnergy != 18 {
+		t.Fatalf("expected SpiritEnergy=18 after Spirit Surge Guard, got %d", suGuard.Seat.SpiritEnergy)
+	}
+
+	atk1 := sv.Manager().TriggerBossAttackNow(room1)
+	if atk1 == nil || atk1.BossExposedPct != 35 || atk1.GuardedCount != 1 || atk1.TotalActiveSeats != 1 {
+		t.Fatalf("expected full-table parry to trigger +35%% Boss Expose, got %+v", atk1)
+	}
+	_ = ws1.readFrame(t) // BossAttackBroadcast
+
+	// Fire and hit the exposed Boss -> verify HitExposedBoss=true!
+	ws1.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: boss.FishId})
+	var fireB fishingpb.FishingFireBroadcast
+	for {
+		fr := ws1.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &fireB)
+			break
+		}
+	}
+	ws1.sendProto(t, &fishingpb.FishingHitRequest{BulletId: fireB.BulletId, FishId: boss.FishId})
+	var capBoss fishingpb.FishingCaptureBroadcast
+	for {
+		fr := ws1.readFrame(t)
+		if fr.TypeName == "fishing.FishingCaptureBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &capBoss)
+			break
+		}
+	}
+	if !capBoss.HitExposedBoss {
+		t.Fatalf("expected HitExposedBoss=true when hitting exposed Boss, got %+v", &capBoss)
+	}
+
+	// 4. Rotation Mode 1: Clone Frenzy (vote cannon 5 + skill THUNDER -> immediate finalize -> mirror cannon 5 & 50% THUNDER cost!)
+	jClone := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70002, "display_name": "克隆道友", "portrait_index": 1, "sea_zone": 1,
+		"rotation_mode": uint32(fishingpb.RotationMode_ROTATION_MODE_CLONE_FRENZY), "allow_bots": false,
+	})
+	roomClone := uint64(jClone["room_id"].(float64))
+	wsClone := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(jClone["battle_ws_port"].(float64))))
+	defer wsClone.conn.Close()
+	pc, _ := base64.StdEncoding.DecodeString(jClone["ticket_payload"].(string))
+	sc, _ := base64.StdEncoding.DecodeString(jClone["ticket_signature"].(string))
+	wsClone.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: roomClone, PlayerId: 70002, DisplayName: "克隆道友", TicketPayload: pc, TicketSignature: sc,
+	})
+	fvc := wsClone.readFrame(t)
+	var vc fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fvc.Payload, &vc)
+	if vc.Snapshot.ActiveRotation == nil || !vc.Snapshot.ActiveRotation.CloneVoting {
+		t.Fatalf("expected Clone Frenzy room to start in voting phase, got %+v", vc.Snapshot.ActiveRotation)
+	}
+	// Vote for Cannon 5 + Skill SURGE (no bag item consumes so cost discount is purely coin-based!)
+	wsClone.sendProto(t, &fishingpb.FishingCloneVoteRequest{CannonId: 5, Skill: fishingpb.FishingSkillType_SKILL_SURGE})
+	var rotFin fishingpb.FishingRotationBroadcast
+	mirroredCannon := uint32(0)
+	for tries := 0; tries < 6; tries++ {
+		fr := wsClone.readFrame(t)
+		if fr.TypeName == "fishing.FishingSeatUpdate" {
+			var su fishingpb.FishingSeatUpdate
+			_ = proto.Unmarshal(fr.Payload, &su)
+			mirroredCannon = su.Seat.CannonId
+		} else if fr.TypeName == "fishing.FishingRotationBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &rotFin)
+			break
+		}
+	}
+	if rotFin.Rotation == nil || rotFin.Rotation.CloneVoting || rotFin.Rotation.CloneCannonId != 5 || mirroredCannon != 5 {
+		t.Fatalf("expected Clone vote auto-finalize to cannon 5, got rot=%+v mirrored=%d", rotFin.Rotation, mirroredCannon)
+	}
+	// Force Metal affix (no skill cost discount) so SURGE base cost 40 -> Clone Frenzy 50% off -> 20 coins!
+	sv.Manager().SetRoomWeeklyAffixForTest(roomClone, fishingpb.WeeklyTideAffix_TIDE_AFFIX_METAL_SHARP)
+	coinsBeforeSurge := vc.Snapshot.Seats[0].Coins
+	wsClone.sendProto(t, &fishingpb.FishingCastSkillRequest{Skill: fishingpb.FishingSkillType_SKILL_SURGE})
+	var skSurge fishingpb.FishingSkillBroadcast
+	for {
+		fr := wsClone.readFrame(t)
+		if fr.TypeName == "fishing.FishingSkillBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &skSurge)
+			break
+		}
+	}
+	// Spent = 20, plus any fish captures from SURGE
+	var surgeCapCoins int64
+	for _, c := range skSurge.Captures {
+		surgeCapCoins += c.RewardCoins
+	}
+	netSpent := coinsBeforeSurge + surgeCapCoins - skSurge.RemainingCoins
+	if netSpent != 20 {
+		t.Fatalf("expected Clone Frenzy 50%% off SURGE cost=20, got netSpent=%d", netSpent)
+	}
+
+	// 5. Rotation Mode 2: Polarity Tide (Yang small fish 2x -> FlipPolarityNow -> Yin Boss/large 2x) + Mode 3 Koi Escort HP drop + Mode 4 Faction Leyline
+	jPol := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70003, "display_name": "阴阳道友", "portrait_index": 2, "sea_zone": 1,
+		"rotation_mode": uint32(fishingpb.RotationMode_ROTATION_MODE_POLARITY_TIDE), "allow_bots": false,
+	})
+	roomPol := uint64(jPol["room_id"].(float64))
+	flip := sv.Manager().FlipPolarityNow(roomPol)
+	if flip == nil || flip.Rotation.ActivePolarity != 2 {
+		t.Fatalf("expected Polarity flip from Yang(1) to Yin(2), got %+v", flip)
+	}
+
+	// Mode 3: Koi Escort HP starts at 100, unguarded Boss attack drops it to 80!
+	jKoi := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70004, "display_name": "护鲤道友", "portrait_index": 3, "sea_zone": 1,
+		"rotation_mode": uint32(fishingpb.RotationMode_ROTATION_MODE_KOI_ESCORT), "allow_bots": false,
+	})
+	roomKoi := uint64(jKoi["room_id"].(float64))
+	wsKoi := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(jKoi["battle_ws_port"].(float64))))
+	defer wsKoi.conn.Close()
+	pk, _ := base64.StdEncoding.DecodeString(jKoi["ticket_payload"].(string))
+	sk, _ := base64.StdEncoding.DecodeString(jKoi["ticket_signature"].(string))
+	wsKoi.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: roomKoi, PlayerId: 70004, DisplayName: "护鲤道友", TicketPayload: pk, TicketSignature: sk,
+	})
+	_ = wsKoi.readFrame(t)
+	_ = sv.Manager().SpawnBossNow(roomKoi)
+	_ = wsKoi.readFrame(t)
+	_ = sv.Manager().TriggerBossAttackNow(roomKoi)
+	_ = wsKoi.readFrame(t) // BossAttackBroadcast
+	frEscort := wsKoi.readFrame(t)
+	if frEscort.TypeName != "fishing.FishingRotationBroadcast" {
+		t.Fatalf("expected FishingRotationBroadcast after unguarded Koi Escort Boss hit, got %s", frEscort.TypeName)
+	}
+	var koiRot fishingpb.FishingRotationBroadcast
+	_ = proto.Unmarshal(frEscort.Payload, &koiRot)
+	if koiRot.Rotation.EscortHp != 80 {
+		t.Fatalf("expected Koi Escort HP=80 after unguarded Boss wave, got %d", koiRot.Rotation.EscortHp)
+	}
+
+	// Mode 4: Faction Leyline (Guan Yu portrait=6 -> Three Kingdoms faction score increments on capture!)
+	jLey := postJSON(t, baseURL+"/api/fishing/join-sea", map[string]any{
+		"player_id": 70005, "display_name": "灵脉先锋", "portrait_index": 6, "sea_zone": 1,
+		"rotation_mode": uint32(fishingpb.RotationMode_ROTATION_MODE_FACTION_LEYLINE), "allow_bots": false,
+	})
+	roomLey := uint64(jLey["room_id"].(float64))
+	wsLey := dialWS(t, fmt.Sprintf("127.0.0.1:%d", uint32(jLey["battle_ws_port"].(float64))))
+	defer wsLey.conn.Close()
+	pl, _ := base64.StdEncoding.DecodeString(jLey["ticket_payload"].(string))
+	sl, _ := base64.StdEncoding.DecodeString(jLey["ticket_signature"].(string))
+	wsLey.sendProto(t, &fishingpb.FishingTokenVerifyRequest{
+		RoomId: roomLey, PlayerId: 70005, DisplayName: "灵脉先锋", PortraitIndex: 6, TicketPayload: pl, TicketSignature: sl,
+	})
+	fvl := wsLey.readFrame(t)
+	var vl fishingpb.FishingTokenVerifyResponse
+	_ = proto.Unmarshal(fvl.Payload, &vl)
+	fishLey := vl.Snapshot.Fishes[0]
+	wsLey.sendProto(t, &fishingpb.FishingFireRequest{ClientShotSeq: 1, AimAngleDeg: 90, TargetFishId: fishLey.FishId})
+	var fireL fishingpb.FishingFireBroadcast
+	for {
+		fr := wsLey.readFrame(t)
+		if fr.TypeName == "fishing.FishingFireBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &fireL)
+			break
+		}
+	}
+	wsLey.sendProto(t, &fishingpb.FishingHitRequest{BulletId: fireL.BulletId, FishId: fishLey.FishId})
+	var leyRot fishingpb.FishingRotationBroadcast
+	for {
+		fr := wsLey.readFrame(t)
+		if fr.TypeName == "fishing.FishingRotationBroadcast" {
+			_ = proto.Unmarshal(fr.Payload, &leyRot)
+			break
+		}
+	}
+	if len(leyRot.Rotation.FactionLeylineScores) != 3 || leyRot.Rotation.FactionLeylineScores[0] == 0 {
+		t.Fatalf("expected Three Kingdoms faction leyline score > 0, got %+v", leyRot.Rotation.FactionLeylineScores)
+	}
+}

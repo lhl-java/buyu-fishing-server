@@ -387,6 +387,9 @@ func (m *Manager) recordFactionLeylinePoints(portraitIndex uint32, pts uint32) {
 		m.factionLeylineScores[1].Add(pts)
 	case fishingpb.FactionBondType_FACTION_BOND_JOURNEY_WEST:
 		m.factionLeylineScores[2].Add(pts)
+	default:
+		// Default Harbor Dao Child portraits (0..5) contribute deterministically across the 3 factions so every player scores!
+		m.factionLeylineScores[portraitIndex%3].Add(pts)
 	}
 }
 

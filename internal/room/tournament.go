@@ -149,6 +149,7 @@ func (m *Manager) EnrollTournament(
 						r.seats[seatIdx].avatarFrameID = frameID
 						r.seats[seatIdx].roomThemeID = roomThemeID
 						r.seats[seatIdx].titleBadge = titleBadge
+						r.seats[seatIdx].equippedSeaSeal = prof.EquippedSeaSeal
 						r.tournament.scores[seatIdx] = 0
 						chosen = r
 						break
@@ -193,7 +194,9 @@ func (m *Manager) EnrollTournament(
 		r.seats[0].avatarFrameID = frameID
 		r.seats[0].roomThemeID = roomThemeID
 		r.seats[0].titleBadge = titleBadge
-		r.fillTournamentBotsLocked(1)
+		r.seats[0].equippedSeaSeal = prof.EquippedSeaSeal
+		r.initRotationLocked(nowMs, fishingpb.RotationMode_ROTATION_MODE_NONE)
+		r.fillTournamentBotsLocked(1, nowMs)
 		r.spawnWaveLocked(nowMs, 10, false)
 		m.rooms[roomID] = r
 		chosen = r
@@ -217,7 +220,7 @@ func (m *Manager) EnrollTournament(
 	return resp, chosen.tournament.id, cup.Title, nil
 }
 
-func (r *Room) fillTournamentBotsLocked(roundIdx uint32) {
+func (r *Room) fillTournamentBotsLocked(roundIdx uint32, nowMs uint64) {
 	if r.tournament == nil {
 		return
 	}
@@ -226,13 +229,6 @@ func (r *Room) fillTournamentBotsLocked(roundIdx uint32) {
 		if r.seats[i].occupied {
 			usedPortraits[r.seats[i].portraitIndex] = true
 		}
-	}
-	prefix := ""
-	switch roundIdx {
-	case 2:
-		prefix = "半决赛·"
-	case 3:
-		prefix = "决赛·"
 	}
 	fairChips := r.tournament.cup.FairChipsPerRound
 	if fairChips <= 0 {
@@ -244,13 +240,11 @@ func (r *Room) fillTournamentBotsLocked(roundIdx uint32) {
 		}
 		persona := pickBotPersona(fishingpb.FactionBondType_FACTION_BOND_NONE, usedPortraits, r.rng.Intn(len(classicalBotPersonas)))
 		usedPortraits[persona.portraitIndex] = true
-		r.nextBotSeq++
-		botID := BotPlayerIDBase + r.id*100 + r.nextBotSeq
-		r.reserveSeatLocked(i, botID, prefix+persona.name, persona.portraitIndex, persona.cannonID, 1, 0, fairChips)
-		r.seats[i].isBot = true
-		r.seats[i].online = true
+		// 100% fair tournament: zero stat advantage (level=1, powerPct=0, identical fairChips) + natural player-style persona!
+		r.initBotSeatLocked(i, persona, 1, 0, fairChips, nowMs, true)
 		r.tournament.scores[i] = 0
 	}
+	_ = roundIdx
 }
 
 func (r *Room) addTournamentScoreLocked(seatIdx uint32, points uint32, nowMs uint64) *fishingpb.FishingTournamentBroadcast {
@@ -481,8 +475,8 @@ func (r *Room) settleTournamentRoundLocked(nowMs uint64) (
 				},
 			})
 		}
-		// Vacate eliminated seat (bot or eliminated human)
-		r.seats[sIdx] = seatRecord{}
+		// Vacate eliminated seat (bot or eliminated human) and clear any queued bot hits/emotes.
+		r.clearBotSeatLocked(sIdx)
 		t.scores[sIdx] = 0
 	}
 
@@ -511,11 +505,12 @@ func (r *Room) settleTournamentRoundLocked(nowMs uint64) (
 			t.scores[i] = t.scores[i] * 15 / 100
 		}
 	}
-	r.fillTournamentBotsLocked(t.roundIndex)
+	r.fillTournamentBotsLocked(t.roundIndex, nowMs)
 
 	// Refresh ocean & spawn escalated fish wave (Round 3 Final spawns a Sea Boss immediately!)
 	r.fishes = make(map[uint64]*fishRecord)
 	r.bullets = make(map[uint64]*bulletRecord)
+	r.botHits = nil
 	includeBoss := t.roundIndex >= t.cup.TotalRounds
 	nextWave = r.spawnWaveLocked(nowMs, 10, includeBoss)
 

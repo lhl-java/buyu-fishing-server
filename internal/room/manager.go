@@ -103,6 +103,7 @@ type seatRecord struct {
 	totalCaught    uint32
 	swordReady     bool
 	isBot          bool
+	bot            *botBrainState
 	avatarFrameID     string
 	roomThemeID       string
 	titleBadge        string
@@ -163,8 +164,12 @@ type Room struct {
 	nextSwordID     uint64
 	nextWheelID     uint64
 	nextRedPacketID uint64
-	nextRaceID      uint64
-	nextBotSeq      uint64
+	nextRaceID       uint64
+	nextBotSeq       uint64
+	botHits          []pendingBotHit
+	botPendingEmotes []pendingBotEmote
+	botNextFillMs    uint64
+	botLastEmoteMs   uint64
 }
 
 type Manager struct {
@@ -202,6 +207,7 @@ func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store
 	m.nextRoomID.Store(1000)
 	m.nextTournamentID.Store(5000)
 	go m.waveLoop()
+	go m.botLoop()
 	return m
 }
 
@@ -529,9 +535,17 @@ func (m *Manager) TriggerBossAttackNow(roomID uint64) *fishingpb.FishingBossAtta
 	nowMs := m.nowMs()
 	r.mu.Lock()
 	var out *fishingpb.FishingBossAttackBroadcast
+	var rotMsg *fishingpb.FishingRotationBroadcast
 	for _, f := range r.fishes {
 		if f.species.IsBoss && f.info.CurHp > 0 {
 			out = r.executeBossAttackLocked(f, nowMs)
+			if r.rotation != nil && r.rotation.mode == fishingpb.RotationMode_ROTATION_MODE_KOI_ESCORT && out.GuardedCount == 0 {
+				rotMsg = &fishingpb.FishingRotationBroadcast{
+					RoomId:       r.id,
+					Rotation:     r.buildRotationProtoLocked(nowMs, m),
+					ServerTimeMs: nowMs,
+				}
+			}
 			break
 		}
 	}
@@ -539,6 +553,9 @@ func (m *Manager) TriggerBossAttackNow(roomID uint64) *fishingpb.FishingBossAtta
 	r.mu.Unlock()
 	if out != nil && len(targets) > 0 {
 		broadcast(targets, out)
+		if rotMsg != nil {
+			broadcast(targets, rotMsg)
+		}
 	}
 	return out
 }
@@ -611,7 +628,7 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	seaZone := uint32(r.seaCfg.Zone)
 	var botEvicts []*fishingpb.FishingSeatUpdate
 	if humans, bots := r.countSeatsLocked(); humans >= 2 && bots > 0 {
-		botEvicts, _ = r.reconcileBotsLocked(nowMs)
+		botEvicts, _ = r.reconcileBotsLocked(nowMs, true)
 	}
 	bondUpdate := r.recomputeBondLocked(nowMs)
 	snapshot := r.buildSnapshotLocked(nowMs, m)
@@ -686,7 +703,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		seat.swordReady = false
 	}
 	if humans, bots := r.countSeatsLocked(); humans == 0 && bots > 0 {
-		_, _ = r.reconcileBotsLocked(nowMs)
+		_, _ = r.reconcileBotsLocked(nowMs, true)
 	}
 	bondUpdate := r.recomputeBondLocked(nowMs)
 	update := &fishingpb.FishingSeatUpdate{
@@ -1324,6 +1341,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	actorID := fish.species.ActorID
 	spName := fish.species.Name
 	isBoss := fish.species.IsBoss
+	if captured && !seat.isBot && (isBoss || fish.species.Multiplier >= 20) {
+		r.notifyBotsBigCatchLocked(seatIdx, isBoss, nowMs)
+	}
 
 	msg := &fishingpb.FishingCaptureBroadcast{
 		RoomId:           r.id,
@@ -1457,6 +1477,9 @@ func (m *Manager) HandleEmote(r *Room, seatIdx uint32, req *fishingpb.FishingEmo
 		Text:         text,
 		ServerTimeMs: nowMs,
 	}
+	if !seat.isBot {
+		r.notifyBotsHumanEmoteLocked(seatIdx, req.EmoteId, nowMs)
+	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
@@ -1465,7 +1488,6 @@ func (m *Manager) HandleEmote(r *Room, seatIdx uint32, req *fishingpb.FishingEmo
 
 func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.FishingCastSkillRequest) *fishingpb.FishingErrorNotify {
 	nowMs := m.nowMs()
-	cost := SkillCost(req.Skill)
 
 	// Check player ID first without holding r.mu across store lock
 	r.mu.Lock()
@@ -1486,7 +1508,6 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	}
 	if bagItemKey != "" && m.store.ConsumeBagItem(pid, bagItemKey, 1) {
 		usedBagItem = true
-		cost = 0
 	}
 
 	r.mu.Lock()
@@ -1495,6 +1516,11 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 		r.mu.Unlock()
 		return &fishingpb.FishingErrorNotify{Code: 403, Message: "seat not occupied"}
 	}
+	var cost int64
+	if !usedBagItem {
+		cost = SkillCostForBet(req.Skill, seat.cannonBet)
+	}
+	weeklyAffix := r.weeklyAffixLocked()
 	if cost > 0 && seat.portraitIndex == HeroPortraitZhugeLiang {
 		// 诸葛亮·卧龙奇门：技能灵币消耗 -25%
 		cost = cost * 75 / 100
@@ -1502,6 +1528,27 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	if cost > 0 && r.activeBondTypeLocked() == fishingpb.FactionBondType_FACTION_BOND_JOURNEY_WEST {
 		// 齐天闹海阵营羁绊：全桌仙法灵币消耗 -20%
 		cost = cost * 80 / 100
+	}
+	if cost > 0 && weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
+		// 水潮·玄冰周：全部仙法灵币消耗 -20%
+		cost = cost * 80 / 100
+	}
+	if cost > 0 && weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WOOD_FORTUNE &&
+		(req.Skill == fishingpb.FishingSkillType_SKILL_GATHER || req.Skill == fishingpb.FishingSkillType_SKILL_GUARD) {
+		// 木潮·聚宝周：释放聚鱼/护持返还 30% 灵币
+		cost = cost * 70 / 100
+	}
+	if cost > 0 && seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE) &&
+		req.Skill == fishingpb.FishingSkillType_SKILL_GUARD {
+		// 聚气海印：释放护持返还 35% 技能灵币
+		cost = cost * 65 / 100
+	}
+	if cost > 0 && r.rotation != nil &&
+		r.rotation.mode == fishingpb.RotationMode_ROTATION_MODE_CLONE_FRENZY &&
+		!r.rotation.cloneVoting &&
+		r.rotation.cloneSkill == req.Skill {
+		// 万炮同源·克隆狂欢：胜出仙法灵币消耗减半
+		cost = cost / 2
 	}
 	if seat.coins < cost {
 		r.mu.Unlock()
@@ -1520,6 +1567,10 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			// 诸葛亮·卧龙奇门：全桌冰封延长至 6.5 秒
 			freezeDur = 6500
 		}
+		if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
+			// 水潮·玄冰周：冰封持续 +25%
+			freezeDur = freezeDur * 125 / 100
+		}
 		r.frozenUntilMs = nowMs + freezeDur
 	case fishingpb.FishingSkillType_SKILL_GUARD:
 		dur := uint64(GuardDurationMs)
@@ -1528,14 +1579,36 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			dur = 13000
 		}
 		seat.guardUntilMs = nowMs + dur
+		if seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE) {
+			// 聚气海印：释放护持额外 +18 仙气
+			seat.spiritEnergy += 18
+			if seat.spiritEnergy >= 100 {
+				seat.spiritEnergy = 0
+				feverDur := uint64(FeverDurationMs)
+				if seat.portraitIndex == HeroPortraitZhaoYun {
+					feverDur = 10000
+				}
+				seat.feverUntilMs = nowMs + feverDur
+			}
+		}
 	case fishingpb.FishingSkillType_SKILL_TRACK:
 		seat.lockedFishID = req.TargetFishId
 	case fishingpb.FishingSkillType_SKILL_GATHER:
 		extraSpawn = r.spawnFormationLocked(nowMs, "聚鱼灵阵")
 	case fishingpb.FishingSkillType_SKILL_THUNDER, fishingpb.FishingSkillType_SKILL_SURGE:
+		if req.Skill == fishingpb.FishingSkillType_SKILL_THUNDER &&
+			seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_CHAIN_ECHO) &&
+			r.frozenUntilMs > nowMs {
+			// 连锁海印共鸣：全桌冰封期间释放雷网自动延长冰封 1.5 秒
+			r.frozenUntilMs += 1500
+		}
 		maxHits := 4
 		if req.Skill == fishingpb.FishingSkillType_SKILL_SURGE {
 			maxHits = 3
+			if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
+				// 水潮·玄冰周：激流强化 +1 命中目标
+				maxHits = 4
+			}
 		}
 		hits := 0
 		for fid, f := range r.fishes {
@@ -1544,6 +1617,14 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			}
 			if f.species.IsBoss {
 				dmg := seat.cannonBet * 20
+				if req.Skill == fishingpb.FishingSkillType_SKILL_SURGE && weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
+					dmg = dmg * 125 / 100
+				}
+				hitExposed := false
+				if f.exposedPct > 0 && f.exposedUntilMs > nowMs {
+					hitExposed = true
+					dmg = dmg * (100 + f.exposedPct) / 100
+				}
 				if f.bossDamages == nil {
 					f.bossDamages = make(map[uint64]uint32)
 				}
@@ -1558,6 +1639,13 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 				var reward int64
 				if captured {
 					reward = int64(seat.cannonBet) * int64(f.species.Multiplier)
+					if hitExposed {
+						reward = reward * int64(100+f.exposedPct) / 100
+					}
+					if req.Skill == fishingpb.FishingSkillType_SKILL_THUNDER &&
+						seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_CHAIN_ECHO) {
+						reward = reward * 115 / 100
+					}
 					seat.coins += reward
 					seat.coinsWon += reward
 					delete(r.fishes, fid)
@@ -1566,12 +1654,21 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 					RoomId: r.id, SeatIndex: seatIdx, PlayerId: seat.playerID,
 					FishId: fid, Captured: captured, RewardCoins: reward, PlayerCoins: seat.coins,
 					FishCurHp: f.info.CurHp, FishMaxHp: f.info.MaxHp, IsBoss: true, ServerTimeMs: nowMs,
+					HitExposedBoss: hitExposed,
 				})
 				hits++
 				continue
 			}
-			if m.Deterministic || r.rng.Float64() < 0.55 {
+			skillProb := 0.55
+			if req.Skill == fishingpb.FishingSkillType_SKILL_SURGE && weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
+				skillProb = 0.68
+			}
+			if m.Deterministic || r.rng.Float64() < skillProb {
 				reward := int64(seat.cannonBet) * int64(f.species.Multiplier)
+				if req.Skill == fishingpb.FishingSkillType_SKILL_THUNDER &&
+					seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_CHAIN_ECHO) {
+					reward = reward * 115 / 100
+				}
 				seat.coins += reward
 				seat.coinsWon += reward
 				seat.totalCaught++
@@ -1601,11 +1698,25 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 		ServerTimeMs:   nowMs,
 		UsedBagItem:    usedBagItem,
 	}
+	var seatSync *fishingpb.FishingSeatUpdate
+	if req.Skill == fishingpb.FishingSkillType_SKILL_GUARD &&
+		seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE) {
+		seatSync = &fishingpb.FishingSeatUpdate{
+			RoomId:       r.id,
+			SeatIndex:    seatIdx,
+			Occupied:     true,
+			Seat:         seat.toProto(seatIdx),
+			ServerTimeMs: nowMs,
+		}
+	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
 	m.store.RecordSkillCast(pid)
 	broadcast(targets, out)
+	if seatSync != nil {
+		broadcast(targets, seatSync)
+	}
 	if extraSpawn != nil {
 		broadcast(targets, extraSpawn)
 	}
@@ -1670,26 +1781,9 @@ func (m *Manager) tickAllRooms() {
 		var tournamentDirectElims []targetedMessage
 		var tournamentSeatUpds []*fishingpb.FishingSeatUpdate
 		var tournamentPayouts []tournamentPayoutJob
-		var botSeatUpds []*fishingpb.FishingSeatUpdate
-		var botBondUpd *fishingpb.FishingFactionBondUpdate
-		var botFires []*fishingpb.FishingFireBroadcast
-		var botCaps []*fishingpb.FishingCaptureBroadcast
-		var botEmotes []*fishingpb.FishingEmoteBroadcast
 		var raceWinPid uint64
 		var raceWinTotal int64
 		var raceWinShards uint32
-
-		// Cold-start AI table companions: auto-fill 1..2 bots for solo human rooms and tick their shots
-		botSeatUpds, botBondUpd = r.reconcileBotsLocked(nowMs)
-		var botRaceUpd *fishingpb.FishingRaceBroadcast
-		var botTournamentUpd *fishingpb.FishingTournamentBroadcast
-		botFires, botCaps, botEmotes, botRaceUpd, botTournamentUpd = r.tickBotsLocked(nowMs, false)
-		if botRaceUpd != nil {
-			raceUpdate = botRaceUpd
-		}
-		if botTournamentUpd != nil {
-			tournamentUpdate = botTournamentUpd
-		}
 
 		// Weekly rotation mode timer ticks (Clone vote finalize, Polarity flip, Koi Escort waves)
 		var rotBroadcast *fishingpb.FishingRotationBroadcast
@@ -1715,18 +1809,33 @@ func (m *Manager) tickAllRooms() {
 
 		// Trigger Boss Enrage 2.5s Telegraph Warning + Tidal Counter-Attack every BossAttackIntervalMs when unfrozen
 		if nowMs >= r.frozenUntilMs {
+			enrageNum, enrageDen := uint32(1), uint32(2)
+			if r.weeklyAffixLocked() == fishingpb.WeeklyTideAffix_TIDE_AFFIX_FIRE_FEVER {
+				enrageNum, enrageDen = 6, 10
+			}
 			for _, f := range r.fishes {
-				if f.species.IsBoss && f.info.CurHp > 0 && f.info.CurHp*2 <= f.info.MaxHp {
+				if f.species.IsBoss && f.info.CurHp > 0 && f.info.CurHp*enrageDen <= f.info.MaxHp*enrageNum {
 					if f.nextAttackMs == 0 {
 						f.nextAttackMs = nowMs + 5000
 						f.attackWarnSent = false
 					} else if !f.attackWarnSent && nowMs+2600 >= f.nextAttackMs && nowMs < f.nextAttackMs {
 						f.attackWarnSent = true
 						bossAttack = r.buildBossAttackWarningLocked(f, nowMs)
+						r.notifyBotsBossWarningLocked(f, nowMs)
 						break
 					} else if nowMs >= f.nextAttackMs {
 						f.attackWarnSent = false
 						bossAttack = r.executeBossAttackLocked(f, nowMs)
+						if r.rotation != nil && r.rotation.mode == fishingpb.RotationMode_ROTATION_MODE_KOI_ESCORT && bossAttack.GuardedCount == 0 {
+							rotBroadcast = &fishingpb.FishingRotationBroadcast{
+								RoomId:       r.id,
+								Rotation:     r.buildRotationProtoLocked(nowMs, m),
+								ServerTimeMs: nowMs,
+							}
+						}
+						if r.weeklyAffixLocked() == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WOOD_FORTUNE && batch == nil {
+							batch = r.spawnWaveLocked(nowMs, 2, false)
+						}
 						break
 					}
 				}
@@ -1748,10 +1857,12 @@ func (m *Manager) tickAllRooms() {
 			switch {
 			case r.waveCount%10 == 0 && !r.hasBossLocked():
 				batch = r.spawnWaveLocked(nowMs, 2, true)
+				r.notifyBotsWaveEventLocked(true, false, nowMs)
 			case r.waveCount%5 == 0:
 				formations := []string{"八卦灵阵", "双龙戏珠", "锦鲤长河", "灵龟护阵"}
 				name := formations[int(r.waveCount/5)%len(formations)]
 				batch = r.spawnFormationLocked(nowMs, name)
+				r.notifyBotsWaveEventLocked(false, true, nowMs)
 			default:
 				need := MaxActiveFishes - len(r.fishes)
 				if need > 4 {
@@ -1778,23 +1889,8 @@ func (m *Manager) tickAllRooms() {
 		}
 
 		if len(targets) > 0 {
-			for _, su := range botSeatUpds {
-				broadcast(targets, su)
-			}
 			for _, tsu := range tournamentSeatUpds {
 				broadcast(targets, tsu)
-			}
-			if botBondUpd != nil {
-				broadcast(targets, botBondUpd)
-			}
-			for _, bf := range botFires {
-				broadcast(targets, bf)
-			}
-			for _, bc := range botCaps {
-				broadcast(targets, bc)
-			}
-			for _, be := range botEmotes {
-				broadcast(targets, be)
 			}
 			if bossAttack != nil {
 				broadcast(targets, bossAttack)
@@ -1931,8 +2027,9 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 				counterCoins *= 2
 			}
 			if sr.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_SPIRIT_SURGE) {
-				// 聚气海印：反震返还 35% 护持技能费（+9 灵币）并额外 +18 仙气
-				counterCoins += 9
+				// 聚气海印：反震返还 35% 护持技能费（bet=1 时为 +9 灵币）并额外 +18 仙气
+				guardFee := SkillCostForBet(fishingpb.FishingSkillType_SKILL_GUARD, sr.cannonBet)
+				counterCoins += (guardFee*35 + 50) / 100
 			}
 			sr.coins += counterCoins
 			sr.coinsWon += counterCoins
@@ -1985,6 +2082,7 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 		boss.exposedUntilMs = nowMs + BossExposeDurationMs
 		out.BossExposedPct = exposePct
 		out.BossExposedUntilMs = boss.exposedUntilMs
+		r.notifyBotsBossExposeLocked(nowMs)
 	} else if r.rotation != nil && r.rotation.mode == fishingpb.RotationMode_ROTATION_MODE_KOI_ESCORT && r.rotation.escortHP > 0 {
 		// Koi Escort co-op mode: unguarded Boss tidal wave chips the Escort Koi HP
 		if r.rotation.escortHP > 20 {
@@ -2120,6 +2218,11 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			}
 		}
 
+		maxHP := sp.MaxHP
+		if sp.IsBoss && r.weeklyAffixLocked() == fishingpb.WeeklyTideAffix_TIDE_AFFIX_METAL_SHARP {
+			// 金潮·锋芒周：Boss 开局额外附带 12% 金甲护盾血量
+			maxHP = maxHP * 112 / 100
+		}
 		info := &fishingpb.FishEntityInfo{
 			FishId:       fid,
 			SpeciesIndex: sp.Index,
@@ -2129,8 +2232,8 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			DurationMs:   durMs,
 			Multiplier:   sp.Multiplier,
 			IsBoss:       sp.IsBoss,
-			MaxHp:        sp.MaxHP,
-			CurHp:        sp.MaxHP,
+			MaxHp:        maxHP,
+			CurHp:        maxHP,
 			StartX:       sx,
 			StartY:       sy,
 			CtrlX:        cx,

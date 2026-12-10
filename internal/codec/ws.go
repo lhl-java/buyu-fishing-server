@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -143,6 +144,10 @@ func (c *WSConn) WriteControl(opcode byte, payload []byte) error {
 	return c.writeFrame(opcode, payload)
 }
 
+func (c *WSConn) SetReadDeadline(t time.Time) error {
+	return c.conn.SetReadDeadline(t)
+}
+
 func (c *WSConn) writeFrame(opcode byte, payload []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -164,6 +169,7 @@ func (c *WSConn) writeFrame(opcode byte, payload []byte) error {
 		binary.BigEndian.PutUint64(hdr[2:10], uint64(n))
 		hdrLen = 10
 	}
+	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	if _, err := c.conn.Write(hdr[:hdrLen]); err != nil {
 		return err
 	}

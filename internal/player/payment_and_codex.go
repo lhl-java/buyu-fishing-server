@@ -209,6 +209,7 @@ func (s *Store) RecordIdempotentOrder(rec PaymentOrderRecord) {
 	}
 	cp := rec
 	s.orders[reqKey] = &cp
+	s.persistLedgerLocked()
 }
 
 // ReversePaymentOrder handles TX_PAYMENT_REVERSAL / store chargeback cleanly without harming normal player coins.

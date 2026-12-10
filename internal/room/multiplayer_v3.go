@@ -7,6 +7,7 @@ import (
 
 	"buyu_fishing/internal/player"
 	fishingpb "buyu_fishing/pb"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -413,6 +414,9 @@ func (r *Room) triggerWheelLocked(seatIdx uint32, nowMs uint64, deterministic bo
 		expiresAtMs:    rpExp,
 		claimedBy:      make(map[uint64]bool),
 	}
+	if !seat.isBot {
+		r.notifyBotsRedPacketLocked(seatIdx, nowMs)
+	}
 
 	bc := &fishingpb.FishingFortuneWheelBroadcast{
 		RoomId:          r.id,
@@ -645,6 +649,9 @@ func (m *Manager) TriggerTableCelebration(roomID, playerID uint64, cel *player.T
 		claimedBy:      make(map[uint64]bool),
 		isCelebration:  true,
 	}
+	if !seat.isBot {
+		targetRoom.notifyBotsRedPacketLocked(seatIdx, nowMs)
+	}
 
 	emoteMsg := &fishingpb.FishingEmoteBroadcast{
 		RoomId:       targetRoom.id,
@@ -853,9 +860,7 @@ func cloneRaceState(st *fishingpb.FishingRaceState) *fishingpb.FishingRaceState 
 	if st == nil {
 		return nil
 	}
-	cp := *st
-	cp.Scores = append([]uint32(nil), st.Scores...)
-	return &cp
+	return proto.Clone(st).(*fishingpb.FishingRaceState)
 }
 
 // StartRaceNow starts a 60s Table Fishing King Race immediately (used by wave loop & tests).

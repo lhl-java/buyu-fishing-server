@@ -136,11 +136,19 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/gameplay/rotation", s.handleGameplayRotationCatalog)
 	httpMux.HandleFunc("/api/player/sea-seal", s.handleEquipSeaSeal)
 
-	s.httpSv = &http.Server{Handler: withCORS(httpMux)}
+	s.httpSv = &http.Server{
+		Handler:           withCORS(httpMux),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	wsMux := http.NewServeMux()
 	wsMux.HandleFunc("/ws", s.handleWSConnection)
-	s.wsSv = &http.Server{Handler: wsMux}
+	s.wsSv = &http.Server{
+		Handler:           wsMux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	go func() {
 		if err := s.httpSv.Serve(s.httpLn); err != nil && err != http.ErrServerClosed {
@@ -162,6 +170,9 @@ func (s *Server) WSPort() uint32   { return uint32(s.wsLn.Addr().(*net.TCPAddr).
 
 func (s *Server) Close() {
 	s.manager.Stop()
+	if s.store != nil {
+		s.store.Close()
+	}
 	if s.httpSv != nil {
 		_ = s.httpSv.Close()
 	}
@@ -182,6 +193,9 @@ func withCORS(next http.Handler) http.Handler {
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if r.Body != nil {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -278,12 +292,22 @@ func (s *Server) handleReliefClaim(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		writeJSON(w, map[string]any{"code": 400, "error": "invalid json"})
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleCannonUnlock(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		PlayerID uint64 `json:"player_id"`
 		CannonID uint32 `json:"cannon_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.UnlockCannon(req.PlayerID, req.CannonID)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -297,7 +321,9 @@ func (s *Server) handleCannonUpgrade(w http.ResponseWriter, r *http.Request) {
 		PlayerID uint64 `json:"player_id"`
 		CannonID uint32 `json:"cannon_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.UpgradeCannon(req.PlayerID, req.CannonID)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -312,11 +338,16 @@ func (s *Server) handleBagUse(w http.ResponseWriter, r *http.Request) {
 		ItemID   string `json:"item_id"`
 		Count    uint32 `json:"count"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
-	prof, msg, err := s.store.UseBagItem(req.PlayerID, req.ItemID, req.Count)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	prof, msg, gainedCoins, err := s.store.UseBagItemWithCoinDelta(req.PlayerID, req.ItemID, req.Count)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
 		return
+	}
+	if gainedCoins > 0 {
+		s.manager.CreditLiveSeatCoins(req.PlayerID, gainedCoins)
 	}
 	writeJSON(w, map[string]any{"code": 0, "message": msg, "profile": prof})
 }
@@ -331,7 +362,9 @@ func (s *Server) handleShopBuy(w http.ResponseWriter, r *http.Request) {
 		ShopID   string `json:"shop_id"`
 		Count    uint32 `json:"count"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.BuyShopItem(req.PlayerID, req.ShopID, req.Count)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -345,7 +378,9 @@ func (s *Server) handleEncyclopediaClaim(w http.ResponseWriter, r *http.Request)
 		PlayerID     uint64 `json:"player_id"`
 		SpeciesIndex uint32 `json:"species_index"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimEncyclopediaFirst(req.PlayerID, req.SpeciesIndex)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -377,7 +412,9 @@ func (s *Server) handleTaskClaim(w http.ResponseWriter, r *http.Request) {
 		PlayerID uint64 `json:"player_id"`
 		TaskID   string `json:"task_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimTaskOrAchievement(req.PlayerID, req.TaskID, false)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -391,7 +428,9 @@ func (s *Server) handleAchievementClaim(w http.ResponseWriter, r *http.Request) 
 		PlayerID      uint64 `json:"player_id"`
 		AchievementID string `json:"achievement_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimTaskOrAchievement(req.PlayerID, req.AchievementID, true)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -405,7 +444,9 @@ func (s *Server) handleSignInClaim(w http.ResponseWriter, r *http.Request) {
 		PlayerID uint64 `json:"player_id"`
 		Day      int    `json:"day"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimSignIn(req.PlayerID, req.Day)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -419,7 +460,9 @@ func (s *Server) handleEventClaim(w http.ResponseWriter, r *http.Request) {
 		PlayerID uint64 `json:"player_id"`
 		NodeID   int    `json:"node_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimEventNode(req.PlayerID, req.NodeID)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -433,7 +476,9 @@ func (s *Server) handleMailClaim(w http.ResponseWriter, r *http.Request) {
 		PlayerID uint64 `json:"player_id"`
 		MailID   uint64 `json:"mail_id"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
 	prof, err := s.store.ClaimMail(req.PlayerID, req.MailID)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -1144,6 +1189,7 @@ func (t *tcpSender) SendProto(msg proto.Message) error {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	_ = t.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err = t.conn.Write(raw)
 	return err
 }
@@ -1164,10 +1210,13 @@ func (w *wsSender) SendProto(msg proto.Message) error {
 
 func (w *wsSender) Close() error { return w.ws.Close() }
 
+const battleSessionIdleTimeout = 90 * time.Second
+
 func (s *Server) serveTCPConn(conn net.Conn) {
 	defer conn.Close()
 	sender := &tcpSender{conn: conn}
 	s.runSessionLoop(sender, func() (codec.Frame, error) {
+		_ = conn.SetReadDeadline(time.Now().Add(battleSessionIdleTimeout))
 		return codec.ReadStreamFrame(conn)
 	})
 }
@@ -1180,6 +1229,7 @@ func (s *Server) handleWSConnection(w http.ResponseWriter, r *http.Request) {
 	defer ws.Close()
 	sender := &wsSender{ws: ws}
 	s.runSessionLoop(sender, func() (codec.Frame, error) {
+		_ = ws.SetReadDeadline(time.Now().Add(battleSessionIdleTimeout))
 		msg, err := ws.ReadBinaryMessage()
 		if err != nil {
 			return codec.Frame{}, err

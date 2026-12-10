@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -210,6 +211,13 @@ type Store struct {
 	orders     map[string]*PaymentOrderRecord
 	nextMailID atomic.Uint64
 	nextGiftID atomic.Uint64
+
+	dirtyGen   uint64
+	flushedGen uint64
+	flushWake  chan struct{}
+	stopCh     chan struct{}
+	flushDone  chan struct{}
+	closeOnce  sync.Once
 }
 
 var CannonNames = [6]string{"葫芦炮", "云纹炮", "莲华炮", "雷霆炮", "玄冰炮", "龙吟炮"}
@@ -236,28 +244,151 @@ var ShopCatalog = []ShopItem{
 
 func NewStore(savePath string) *Store {
 	s := &Store{
-		savePath: savePath,
-		players:  make(map[uint64]*Profile),
-		presence: make(map[uint64]OnlinePresence),
-		giftLog:  make(map[string]GiftLedgerEntry),
-		orders:   make(map[string]*PaymentOrderRecord),
+		savePath:  savePath,
+		players:   make(map[uint64]*Profile),
+		presence:  make(map[uint64]OnlinePresence),
+		giftLog:   make(map[string]GiftLedgerEntry),
+		orders:    make(map[string]*PaymentOrderRecord),
+		flushWake: make(chan struct{}, 1),
+		stopCh:    make(chan struct{}),
+		flushDone: make(chan struct{}),
 	}
 	s.nextMailID.Store(100)
 	s.nextGiftID.Store(1000)
 	if savePath != "" {
 		s.loadFromDisk()
+		go s.runDebouncedFlusher()
+	} else {
+		close(s.flushDone)
 	}
 	return s
 }
 
-func (s *Store) loadFromDisk() {
-	raw, err := os.ReadFile(s.savePath)
-	if err != nil {
+func (s *Store) runDebouncedFlusher() {
+	defer close(s.flushDone)
+	ticker := time.NewTicker(350 * time.Millisecond)
+	defer ticker.Stop()
+	pending := false
+	for {
+		select {
+		case <-s.stopCh:
+			s.Flush()
+			return
+		case <-s.flushWake:
+			pending = true
+		case <-ticker.C:
+			if pending {
+				pending = false
+				s.Flush()
+			}
+		}
+	}
+}
+
+// Flush writes any pending dirty gameplay updates (shots/skills/captures) to disk.
+func (s *Store) Flush() {
+	if s.savePath == "" {
 		return
 	}
-	var loaded map[uint64]*Profile
-	if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
-		s.players = loaded
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirtyGen > s.flushedGen {
+		s.persistLocked()
+	}
+}
+
+// Close stops the background persistence loop and flushes dirty state synchronously.
+func (s *Store) Close() {
+	s.closeOnce.Do(func() {
+		close(s.stopCh)
+		<-s.flushDone
+	})
+}
+
+func (s *Store) markDirtyLocked() {
+	if s.savePath == "" {
+		return
+	}
+	s.dirtyGen++
+	select {
+	case s.flushWake <- struct{}{}:
+	default:
+	}
+}
+
+type persistedLedger struct {
+	NextMailID uint64                         `json:"next_mail_id"`
+	NextGiftID uint64                         `json:"next_gift_id"`
+	Orders     map[string]*PaymentOrderRecord `json:"orders"`
+	GiftLog    map[string]GiftLedgerEntry     `json:"gift_log"`
+}
+
+func ledgerPathFor(savePath string) string {
+	if savePath == "" {
+		return ""
+	}
+	if strings.HasSuffix(savePath, ".json") {
+		return strings.TrimSuffix(savePath, ".json") + ".ledger.json"
+	}
+	return savePath + ".ledger.json"
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := fmt.Sprintf("%s.%d.tmp", path, time.Now().UnixNano())
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return os.WriteFile(path, data, 0o644)
+	}
+	return nil
+}
+
+func (s *Store) loadFromDisk() {
+	if raw, err := os.ReadFile(s.savePath); err == nil {
+		var loaded map[uint64]*Profile
+		if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+			s.players = loaded
+		}
+	}
+	if lp := ledgerPathFor(s.savePath); lp != "" {
+		if raw, err := os.ReadFile(lp); err == nil {
+			var led persistedLedger
+			if json.Unmarshal(raw, &led) == nil {
+				if led.Orders != nil {
+					s.orders = led.Orders
+				}
+				if led.GiftLog != nil {
+					s.giftLog = led.GiftLog
+				}
+				if led.NextMailID > s.nextMailID.Load() {
+					s.nextMailID.Store(led.NextMailID)
+				}
+				if led.NextGiftID > s.nextGiftID.Load() {
+					s.nextGiftID.Store(led.NextGiftID)
+				}
+			}
+		}
+	}
+}
+
+func (s *Store) persistLedgerLocked() {
+	lp := ledgerPathFor(s.savePath)
+	if lp == "" {
+		return
+	}
+	led := persistedLedger{
+		NextMailID: s.nextMailID.Load(),
+		NextGiftID: s.nextGiftID.Load(),
+		Orders:     s.orders,
+		GiftLog:    s.giftLog,
+	}
+	if raw, err := json.MarshalIndent(led, "", "  "); err == nil {
+		_ = writeFileAtomic(lp, raw)
 	}
 }
 
@@ -265,11 +396,11 @@ func (s *Store) persistLocked() {
 	if s.savePath == "" {
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(s.savePath), 0o755)
-	raw, err := json.MarshalIndent(s.players, "", "  ")
-	if err == nil {
-		_ = os.WriteFile(s.savePath, raw, 0o644)
+	if raw, err := json.MarshalIndent(s.players, "", "  "); err == nil {
+		_ = writeFileAtomic(s.savePath, raw)
 	}
+	s.persistLedgerLocked()
+	s.flushedGen = s.dirtyGen
 }
 
 func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait uint32) *Profile {
@@ -418,6 +549,7 @@ func (s *Store) RecordShot(playerID uint64) {
 			p.DailyTasks[i].Current++
 		}
 	}
+	s.markDirtyLocked()
 }
 
 func (s *Store) RecordSkillCast(playerID uint64) {
@@ -434,6 +566,7 @@ func (s *Store) RecordSkillCast(playerID uint64) {
 			p.DailyTasks[i].Current++
 		}
 	}
+	s.markDirtyLocked()
 }
 
 func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string, rewardCoins int64, isBoss bool, shards, shells uint32) {
@@ -502,7 +635,7 @@ func (s *Store) RecordCapture(playerID uint64, speciesIdx uint32, actorID string
 			a.Current = p.BossKills
 		}
 	}
-	s.persistLocked()
+	s.markDirtyLocked()
 }
 
 func (s *Store) SendMail(playerID uint64, title, body string, coins int64, shards, shells uint32, itemID string, itemCount uint32) {
@@ -599,30 +732,38 @@ func (s *Store) UpgradeCannon(playerID uint64, cannonID uint32) (Profile, error)
 }
 
 func (s *Store) UseBagItem(playerID uint64, itemID string, count uint32) (Profile, string, error) {
+	prof, msg, _, err := s.UseBagItemWithCoinDelta(playerID, itemID, count)
+	return prof, msg, err
+}
+
+func (s *Store) UseBagItemWithCoinDelta(playerID uint64, itemID string, count uint32) (Profile, string, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.players[playerID]
 	if !ok {
-		return Profile{}, "", errors.New("player not found")
+		return Profile{}, "", 0, errors.New("player not found")
 	}
 	if count == 0 {
 		count = 1
 	}
 	if p.Bag[itemID] < count {
-		return Profile{}, "", errors.New("背包道具数量不足")
+		return Profile{}, "", 0, errors.New("背包道具数量不足")
 	}
 	var msg string
+	var gainedCoins int64
 	switch itemID {
 	case "coin-pouch":
 		gain := int64(count) * 2500
 		p.Bag[itemID] -= count
 		p.Coins += gain
+		gainedCoins = gain
 		msg = fmt.Sprintf("打开钱袋获得 +%d 灵币", gain)
 	case "chest":
 		gainCoins := int64(count) * 6000
 		gainShards := count * 12
 		p.Bag[itemID] -= count
 		p.Coins += gainCoins
+		gainedCoins = gainCoins
 		p.Shards += gainShards
 		p.Bag["jade-shard"] += gainShards
 		msg = fmt.Sprintf("开启仙海宝箱获得 +%d 灵币、+%d 灵玉碎片", gainCoins, gainShards)
@@ -643,15 +784,16 @@ func (s *Store) UseBagItem(playerID uint64, itemID string, count uint32) (Profil
 		gainShards := count * 10
 		p.Bag[itemID] -= count
 		p.Coins += gainCoins
+		gainedCoins = gainCoins
 		p.Jade += gainJade
 		p.Shards += gainShards
 		p.Bag["jade-shard"] += gainShards
 		msg = fmt.Sprintf("开启龙宫秘藏获得 +%d 灵币、+%d 灵玉、+%d 灵玉碎片", gainCoins, gainJade, gainShards)
 	default:
-		return Profile{}, "", errors.New("该道具在渔场或炮台升级时直接使用")
+		return Profile{}, "", 0, errors.New("该道具在渔场或炮台升级时直接使用")
 	}
 	s.persistLocked()
-	return cloneProfile(p), msg, nil
+	return cloneProfile(p), msg, gainedCoins, nil
 }
 
 // ConsumeBagItem deducts a consumable item (e.g. "ice", "thunder") when casting

@@ -110,3 +110,16 @@ func SkillCost(skill fishingpb.FishingSkillType) int64 {
 		return 0
 	}
 }
+
+// SkillCostForBet scales active skill coin costs proportionally with cannonBet
+// so high-bet rooms cannot arbitrage flat fees against bet-scaled rewards.
+func SkillCostForBet(skill fishingpb.FishingSkillType, cannonBet uint32) int64 {
+	base := SkillCost(skill)
+	if base <= 0 {
+		return 0
+	}
+	if cannonBet <= 1 || skill == fishingpb.FishingSkillType_SKILL_TRACK {
+		return base
+	}
+	return base * int64(cannonBet)
+}
