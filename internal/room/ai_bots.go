@@ -593,7 +593,7 @@ func (r *Room) notifyBotsHumanEmoteLocked(humanSeatIdx uint32, emoteID string, n
 		}
 	case "ice-now":
 		// A tactical or available bot actually listens and casts SKILL_ICE after human reaction delay!
-		if nowMs >= r.frozenUntilMs {
+		if nowMs < r.frozenUntilMs {
 			return
 		}
 		chosen := int(-1)
