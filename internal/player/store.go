@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -237,9 +238,9 @@ var ShopCatalog = []ShopItem{
 	{ID: "shop_ice", Title: "冰封符×3", Description: "冻结全桌鱼群5秒", IconID: "icons/ice", Currency: "coins", Price: 1200, GrantItemID: "ice", GrantCount: 3},
 	{ID: "shop_thunder", Title: "雷网符×3", Description: "连锁电击高倍鱼群", IconID: "icons/thunder", Currency: "coins", Price: 2400, GrantItemID: "thunder", GrantCount: 3},
 	{ID: "shop_shards", Title: "灵玉碎片×20", Description: "解锁与升阶仙炮必备材料", IconID: "icons/jade-shard", Currency: "coins", Price: 3000, GrantItemID: "jade-shard", GrantCount: 20},
-	{ID: "shop_key", Title: "龙宫秘钥×2", Description: "开启海宝灵箱", IconID: "icons/key", Currency: "jade", Price: 30, GrantItemID: "key", GrantCount: 2},
+	{ID: "shop_key", Title: "龙宫秘钥×2", Description: "开启海宝灵箱", IconID: "icons/key", Currency: "shells", Price: 30, GrantItemID: "key", GrantCount: 2},
 	{ID: "shop_chest", Title: "仙海宝箱×1", Description: "开启可得大量灵币与灵玉碎片", IconID: "icons/chest", Currency: "shells", Price: 20, GrantItemID: "chest", GrantCount: 1},
-	{ID: "shop_skin", Title: "仙炮流光印×1", Description: "炮台进阶灵印（可兑换50灵玉碎片）", IconID: "icons/cannon-skin", Currency: "jade", Price: 80, GrantItemID: "cannon-skin", GrantCount: 1},
+	{ID: "shop_skin", Title: "仙炮流光印×1", Description: "炮台进阶灵印（可兑换50灵玉碎片）", IconID: "icons/cannon-skin", Currency: "shells", Price: 60, GrantItemID: "cannon-skin", GrantCount: 1},
 }
 
 func NewStore(savePath string) *Store {
@@ -338,27 +339,52 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", path, time.Now().UnixNano())
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	_, werr := f.Write(data)
+	serr := f.Sync() // data must be on disk before the rename publishes it
+	cerr := f.Close()
+	if err := errors.Join(werr, serr, cerr); err != nil {
 		_ = os.Remove(tmp)
-		return os.WriteFile(path, data, 0o644)
+		return err
 	}
-	return nil
+	// Never fall back to an in-place truncating write; on Windows a scanner briefly holding the file makes
+	// the rename fail, so retry a few times and otherwise report the error (the caller keeps the data dirty).
+	for attempt := 0; ; attempt++ {
+		if err = os.Rename(tmp, path); err == nil {
+			return nil
+		}
+		if attempt == 4 {
+			_ = os.Remove(tmp)
+			return err
+		}
+		time.Sleep(time.Duration(20*(attempt+1)) * time.Millisecond)
+	}
 }
 
+// loadFromDisk refuses to start on an unreadable save instead of silently starting empty,
+// which would overwrite every player on the next write.
 func (s *Store) loadFromDisk() {
 	if raw, err := os.ReadFile(s.savePath); err == nil {
 		var loaded map[uint64]*Profile
-		if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+		if err := json.Unmarshal(raw, &loaded); err != nil {
+			panic(fmt.Sprintf("player save %s is corrupt (%v); restore it from backup before starting", s.savePath, err))
+		}
+		if loaded != nil {
 			s.players = loaded
 		}
+	} else if !os.IsNotExist(err) {
+		panic(fmt.Sprintf("cannot read player save %s: %v", s.savePath, err))
 	}
 	if lp := ledgerPathFor(s.savePath); lp != "" {
 		if raw, err := os.ReadFile(lp); err == nil {
 			var led persistedLedger
-			if json.Unmarshal(raw, &led) == nil {
+			if err := json.Unmarshal(raw, &led); err != nil {
+				panic(fmt.Sprintf("payment ledger %s is corrupt (%v); restore it from backup before starting", lp, err))
+			}
+			{
 				if led.Orders != nil {
 					s.orders = led.Orders
 				}
@@ -376,10 +402,10 @@ func (s *Store) loadFromDisk() {
 	}
 }
 
-func (s *Store) persistLedgerLocked() {
+func (s *Store) persistLedgerLocked() error {
 	lp := ledgerPathFor(s.savePath)
 	if lp == "" {
-		return
+		return nil
 	}
 	led := persistedLedger{
 		NextMailID: s.nextMailID.Load(),
@@ -387,20 +413,32 @@ func (s *Store) persistLedgerLocked() {
 		Orders:     s.orders,
 		GiftLog:    s.giftLog,
 	}
-	if raw, err := json.MarshalIndent(led, "", "  "); err == nil {
-		_ = writeFileAtomic(lp, raw)
+	raw, err := json.MarshalIndent(led, "", "  ")
+	if err == nil {
+		err = writeFileAtomic(lp, raw)
 	}
+	if err != nil {
+		log.Printf("persist payment ledger failed: %v", err)
+	}
+	return err
 }
 
 func (s *Store) persistLocked() {
 	if s.savePath == "" {
 		return
 	}
-	if raw, err := json.MarshalIndent(s.players, "", "  "); err == nil {
-		_ = writeFileAtomic(s.savePath, raw)
+	raw, err := json.MarshalIndent(s.players, "", "  ")
+	if err == nil {
+		err = writeFileAtomic(s.savePath, raw)
 	}
-	s.persistLedgerLocked()
-	s.flushedGen = s.dirtyGen
+	if err != nil {
+		log.Printf("persist players failed (kept dirty for retry): %v", err)
+	}
+	if lerr := s.persistLedgerLocked(); err == nil && lerr == nil {
+		s.flushedGen = s.dirtyGen
+	} else {
+		s.markDirtyLocked() // retried by the debounced flusher
+	}
 }
 
 func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait uint32) *Profile {
@@ -509,6 +547,13 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 	return cloneProfile(p)
 }
 
+func (s *Store) Exists(playerID uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.players[playerID]
+	return ok
+}
+
 func (s *Store) SetPresence(playerID uint64, online bool, seaZone uint32, roomID uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -516,14 +561,37 @@ func (s *Store) SetPresence(playerID uint64, online bool, seaZone uint32, roomID
 }
 
 func (s *Store) GetCannonLevelAndPower(playerID uint64, cannonID uint32) (uint32, uint32) {
+	lvl, power, _ := s.CannonStats(playerID, cannonID)
+	return lvl, power
+}
+
+// CannonStats returns level/power for an unlocked cannon; locked or unknown cannons give base stats.
+func (s *Store) CannonStats(playerID uint64, cannonID uint32) (uint32, uint32, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.players[playerID]
-	if !ok || cannonID < 1 || int(cannonID) > len(p.Cannons) {
-		return 1, 0
+	if !ok || cannonID < 1 || int(cannonID) > len(p.Cannons) || !p.Cannons[cannonID-1].Unlocked {
+		return 1, 0, false
 	}
 	c := p.Cannons[cannonID-1]
-	return c.Level, c.PowerPct
+	return c.Level, c.PowerPct, true
+}
+
+// AddCoins applies a table win/loss delta to the wallet (never an absolute overwrite,
+// so store-side purchases and rewards made while seated are preserved).
+func (s *Store) AddCoins(playerID uint64, delta int64) {
+	if delta == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.players[playerID]; ok {
+		p.Coins += delta
+		if p.Coins < 0 {
+			p.Coins = 0
+		}
+		s.markDirtyLocked()
+	}
 }
 
 func (s *Store) SyncCoins(playerID uint64, coins int64) {
@@ -822,6 +890,9 @@ func (s *Store) BuyShopItem(playerID uint64, shopID string, count uint32) (Profi
 	}
 	if count == 0 {
 		count = 1
+	}
+	if count > 99 {
+		count = 99 // keeps GrantCount*count far from uint32 overflow
 	}
 	var item *ShopItem
 	for i := range ShopCatalog {

@@ -17,5 +17,20 @@
 
 ```powershell
 go test -v ./...
-go run ./cmd/buyu_fishing
+go run ./cmd/buyu_fishing -dev   # 本地开发：开发密钥、内部接口免 key、可不带 session token、收据可选
 ```
+
+## 生产部署（默认 fail-closed）
+
+不加 `-dev` 时服务端拒绝不安全默认值，以下任一缺失都会启动失败：
+
+```powershell
+$env:BUYU_TICKET_SECRET = "<>=16 位私有随机串>"   # 票据 + 登录 session 签名
+$env:BUYU_INTERNAL_KEY  = "<平台/运维调用 /internal 与退款接口的 X-Internal-Key>"
+go run ./cmd/buyu_fishing -channel-mode standard
+```
+
+- 玩家身份只认 `/api/player/login` 签发的 `Authorization: Bearer <session_token>`；请求体里的 `player_id` 必须与 token 一致，否则返回 403。
+- 生产强制校验付费收据（sandbox/空渠道拒绝）；同一张收据只能兑换一次。
+- `channel_mode` 只取服务端配置，客户端 query 参数无效。
+

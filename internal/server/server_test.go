@@ -141,6 +141,7 @@ func (c *testWSClient) readFrame(t *testing.T) codec.Frame {
 func TestFullMultiplayerGameplayAndMetaSystems(t *testing.T) {
 	ledger := platform.NewMemoryBridge(20000)
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -592,6 +593,7 @@ func TestXuanmingHTTPBridgeAndTicketReissue(t *testing.T) {
 
 	bridge := platform.NewXuanmingHTTPBridge(mockPlatform.URL, apiKey)
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:    "127.0.0.1:0",
 		TCPAddr:     "127.0.0.1:0",
 		WSAddr:      "127.0.0.1:0",
@@ -711,6 +713,7 @@ func TestXuanmingHTTPBridgeAndTicketReissue(t *testing.T) {
 func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
 	ledger := platform.NewMemoryBridge(200) // Start solo human with low coins (200 < 500) to also test daily relief!
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -847,6 +850,7 @@ func TestAIBotsInstantYieldAndDailyRelief(t *testing.T) {
 
 func TestEthicalMonetizationZeroP2WAndAdFreePass(t *testing.T) {
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1030,6 +1034,7 @@ func TestEthicalMonetizationZeroP2WAndAdFreePass(t *testing.T) {
 
 func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1183,6 +1188,7 @@ func TestFairTournamentMultiRoundAdvancementAndTierPromotion(t *testing.T) {
 
 func TestEthicalMonetizationV2BookshelfTrialsLightCardChoiceBoxCelebrationAndCompliance(t *testing.T) {
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1448,6 +1454,7 @@ func TestEthicalMonetizationV2BookshelfTrialsLightCardChoiceBoxCelebrationAndCom
 
 func TestRotationV4WeeklyTideSeaSealBossExposeAndModes(t *testing.T) {
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1565,6 +1572,7 @@ func TestRotationV4WeeklyTideSeaSealBossExposeAndModes(t *testing.T) {
 
 func TestPrivateFriendRoomLiveThemeIdempotentReceiptAndCodexMilestones(t *testing.T) {
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:       "127.0.0.1:0",
 		TCPAddr:        "127.0.0.1:0",
 		WSAddr:         "127.0.0.1:0",
@@ -1745,6 +1753,7 @@ func TestStoreRestartPersistenceForOrdersGiftsAndProfiles(t *testing.T) {
 
 	// Boot 1: purchase Light Card with idempotent client_request_id + send a cosmetic gift
 	sv1 := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1775,6 +1784,7 @@ func TestStoreRestartPersistenceForOrdersGiftsAndProfiles(t *testing.T) {
 
 	// Boot 2: reload from the exact same savePath -> verify idempotency replay, payment-reversal, and gift revocation all survive restart!
 	sv2 := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -1841,6 +1851,7 @@ func TestXuanmingBatch1WeeklyTideSeaSealBossExposeAndRotationModes(t *testing.T)
 	}
 
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",

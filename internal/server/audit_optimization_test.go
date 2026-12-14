@@ -36,6 +36,7 @@ func TestSkillCostScalingAndBagLiveSeatSync(t *testing.T) {
 	}
 
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",
@@ -76,7 +77,7 @@ func TestSkillCostScalingAndBagLiveSeatSync(t *testing.T) {
 	var vr fishingpb.FishingTokenVerifyResponse
 	_ = proto.Unmarshal(fVerify.Payload, &vr)
 	if !vr.Success || len(vr.Snapshot.Seats) == 0 {
-		t.Fatalf("verify failed: %+v", vr)
+		t.Fatalf("verify failed: %+v", &vr)
 	}
 	startCoins := vr.Snapshot.Seats[0].Coins
 
@@ -123,6 +124,7 @@ func TestSkillCostScalingAndBagLiveSeatSync(t *testing.T) {
 func TestConcurrentWebSocketRoomsAndDebouncedStoreSoak(t *testing.T) {
 	savePath := filepath.Join(t.TempDir(), "soak_players.json")
 	sv := server.New(server.Config{
+		Dev: true,
 		HTTPAddr:   "127.0.0.1:0",
 		TCPAddr:    "127.0.0.1:0",
 		WSAddr:     "127.0.0.1:0",

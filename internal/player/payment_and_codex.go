@@ -132,7 +132,8 @@ type PaymentOrderRecord struct {
 	GrantedItemID  string `json:"granted_item_id,omitempty"`
 	Channel        string `json:"channel,omitempty"`
 	ReceiptHash    string `json:"receipt_hash,omitempty"`
-	Status         string `json:"status"` // "SETTLED" | "REVERSED"
+	BonusJade      int64  `json:"bonus_jade,omitempty"` // jade granted with the purchase, clawed back on reversal
+	Status         string `json:"status"` // "PENDING" | "SETTLED" | "REVERSED"
 	Message        string `json:"message"`
 	CreatedAtSec   int64  `json:"created_at_sec"`
 	ReversedAtSec  int64  `json:"reversed_at_sec,omitempty"`
@@ -156,14 +157,69 @@ func VerifyPurchaseReceipt(channel, productID, receiptToken string, requireStric
 	}
 	// shortcut: production deployment plugs platform HTTP/JWS signature verification (Steam CheckAppOwnership, App Store Server API, Google Play Billing, WeChat Midas) here when shipping live store billing
 	switch ch {
-	case "steam", "wegame", "apple_iap", "google_play", "wechat_midas", "douyin", "taptap", "sandbox", "":
-		if len(token) < 8 {
-			return "", errors.New("平台支付票据格式无效（长度不足）")
+	case "steam", "wegame", "apple_iap", "google_play", "wechat_midas", "douyin", "taptap":
+	case "sandbox", "":
+		if requireStrict {
+			return "", errors.New("生产模式不接受 sandbox/空支付渠道")
 		}
-		sum := sha256.Sum256([]byte(ch + ":" + productID + ":" + token))
-		return hex.EncodeToString(sum[:16]), nil
 	default:
 		return "", fmt.Errorf("不支持的支付渠道：%s", channel)
+	}
+	if len(token) < 8 {
+		return "", errors.New("平台支付票据格式无效（长度不足）")
+	}
+	sum := sha256.Sum256([]byte(ch + ":" + productID + ":" + token))
+	return hex.EncodeToString(sum[:16]), nil
+}
+
+// Order reservation outcomes for ReserveIdempotentOrder.
+const (
+	OrderReserved = iota
+	OrderReplay   // same player + request id already settled: return the stored result
+	OrderConflict // request id owned by another player, still in flight, or receipt already redeemed
+)
+
+// ReserveIdempotentOrder atomically claims a request id (PENDING) before granting, and rejects
+// receipts that were already redeemed, so concurrent retries can never grant twice.
+func (s *Store) ReserveIdempotentOrder(playerID uint64, requestID, action, targetID, channel, receiptHash string) (*PaymentOrderRecord, Profile, int) {
+	reqKey := strings.TrimSpace(requestID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.orders == nil {
+		s.orders = make(map[string]*PaymentOrderRecord)
+	}
+	var prof Profile
+	if p, ok := s.players[playerID]; ok {
+		prof = cloneProfile(p)
+	}
+	if rec, ok := s.orders[reqKey]; ok {
+		if rec.PlayerID != playerID || rec.Status == "PENDING" {
+			return nil, prof, OrderConflict
+		}
+		cp := *rec
+		return &cp, prof, OrderReplay
+	}
+	if receiptHash != "" {
+		// shortcut: linear scan over all orders, add a receiptHash index once order volume reaches ~100k
+		for _, rec := range s.orders {
+			if rec.ReceiptHash == receiptHash {
+				return nil, prof, OrderConflict
+			}
+		}
+	}
+	s.orders[reqKey] = &PaymentOrderRecord{
+		RequestID: reqKey, PlayerID: playerID, Action: action, TargetID: targetID,
+		Channel: channel, ReceiptHash: receiptHash, Status: "PENDING", CreatedAtSec: time.Now().Unix(),
+	}
+	return nil, prof, OrderReserved
+}
+
+// ReleaseIdempotentOrder drops a PENDING reservation whose grant failed.
+func (s *Store) ReleaseIdempotentOrder(requestID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rec, ok := s.orders[strings.TrimSpace(requestID)]; ok && rec.Status == "PENDING" {
+		delete(s.orders, rec.RequestID)
 	}
 }
 
@@ -236,6 +292,9 @@ func (s *Store) ReversePaymentOrder(requestID, reason string) (Profile, string, 
 		reason = "渠道退款/撤单回收"
 	}
 
+	if rec.BonusJade > 0 {
+		p.Jade -= rec.BonusJade // may go negative: refunded jade that was already spent becomes debt
+	}
 	switch rec.Action {
 	case "unlock_entitlement":
 		delete(p.Entitlements, rec.TargetID)

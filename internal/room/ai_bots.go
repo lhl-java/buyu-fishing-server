@@ -2153,6 +2153,7 @@ func (m *Manager) CreditLiveSeatCoins(playerID uint64, deltaCoins int64) bool {
 			if r.seats[i].occupied && !r.seats[i].isBot && r.seats[i].playerID == playerID {
 				r.seats[i].coins += deltaCoins
 				r.seats[i].initialCoins += deltaCoins
+				r.seats[i].walletSynced += deltaCoins // already credited to the store wallet by the caller
 				upd := &fishingpb.FishingSeatUpdate{
 					RoomId:       r.id,
 					SeatIndex:    i,

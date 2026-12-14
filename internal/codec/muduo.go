@@ -13,7 +13,8 @@ import (
 const (
 	headerLen     = 4
 	minMessageLen = 2*headerLen + 2
-	maxFrameLen   = 64 * 1024 * 1024
+	// Inbound limit (client->server messages are tiny); checked before allocating from the length prefix.
+	maxFrameLen = 64 * 1024
 )
 
 // Frame is a decoded muduo ProtobufCodec wire envelope:

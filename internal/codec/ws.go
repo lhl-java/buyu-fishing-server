@@ -126,6 +126,9 @@ func (c *WSConn) ReadBinaryMessage() ([]byte, error) {
 		case 0xA: // pong
 			continue
 		case 0x0, 0x1, 0x2:
+			if len(assembled)+len(payload) > maxFrameLen {
+				return nil, fmt.Errorf("websocket message too large")
+			}
 			assembled = append(assembled, payload...)
 			if fin {
 				return assembled, nil

@@ -345,7 +345,9 @@ func (r *Room) tickRotationLocked(nowMs uint64, mgr *Manager) (*fishingpb.Fishin
 				// Co-op wave clear bonus for every seated player!
 				waveBonus := int64(r.seaCfg.DefaultBet) * 40 * int64(st.escortWave)
 				for i := uint32(0); i < MaxSeatsPerRoom; i++ {
-					if !r.seats[i].occupied {
+					s := &r.seats[i]
+					// Only humans who are online and actually played this wave earn it (no AFK / offline farming).
+					if !s.occupied || (!s.isBot && (!s.online || s.lastFireMs+KoiEscortWaveMs < nowMs)) {
 						continue
 					}
 					r.seats[i].coins += waveBonus

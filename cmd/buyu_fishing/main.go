@@ -18,13 +18,18 @@ func main() {
 	wsAddr := flag.String("ws", ":19101", "Binary WebSocket fishing battle server listen address (WebGL/WeChat Mini-Game)")
 	publicHost := flag.String("host", "127.0.0.1", "Public host advertised to clients")
 	publicWSTLS := flag.Bool("ws-tls", false, "Advertise wss:// to WebGL/WeChat clients (behind TLS proxy)")
-	secret := flag.String("secret", "buyu-dev-fishing-ticket-secret", "HMAC-SHA256 room ticket secret")
+	secret := flag.String("secret", os.Getenv("BUYU_TICKET_SECRET"), "HMAC-SHA256 ticket/session secret (prefer env BUYU_TICKET_SECRET; required unless -dev)")
 	savePath := flag.String("save", "data/players.json", "Local JSON persistence path for player meta-game state")
 	platformURL := flag.String("platform-url", "", "Optional xuanming-server-mmo platform ledger base URL")
-	platformKey := flag.String("platform-key", "", "Optional internal API key for platform ledger")
+	platformKey := flag.String("platform-key", "", "Optional outbound API key for the platform ledger")
+	internalKey := flag.String("internal-key", os.Getenv("BUYU_INTERNAL_KEY"), "Inbound X-Internal-Key for /internal and payment-ops endpoints (required unless -dev)")
 	channelMode := flag.String("channel-mode", "", "Optional store compliance mode: standard | cn_no_isbn_minigame | steam_pc")
-	requireReceipt := flag.Bool("require-receipt", false, "Require signed platform purchase receipt tokens on live monetization endpoints")
+	requireReceipt := flag.Bool("require-receipt", false, "Require purchase receipt tokens (always on unless -dev)")
+	dev := flag.Bool("dev", false, "Local development mode: dev secret, open internal endpoints, tokenless player_id, optional receipts")
 	flag.Parse()
+	if *dev && *secret == "" {
+		*secret = server.DevTicketSecret
+	}
 
 	var bridge platform.Bridge
 	if *platformURL != "" {
@@ -42,11 +47,12 @@ func main() {
 		PublicHost:   *publicHost,
 		PublicWSTLS:  *publicWSTLS,
 		TicketSecret: *secret,
-		InternalKey:  *platformKey,
+		InternalKey:  *internalKey,
 		SavePath:     *savePath,
 		ChannelMode:    *channelMode,
 		RequireReceipt: *requireReceipt,
 		Platform:       bridge,
+		Dev:            *dev,
 	})
 	if err := sv.Start(); err != nil {
 		log.Fatalf("buyu-fishing-server failed to start: %v", err)

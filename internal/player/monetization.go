@@ -809,6 +809,12 @@ func ValidateEthicalMonetizationInvariants() error {
 			return fmt.Errorf("cosmetic %s violates combat_bonus == 0 invariant (got %d)", c.ID, c.CombatBonus)
 		}
 	}
+	for _, it := range ShopCatalog {
+		// Jade is bought with real money: it may only buy cosmetics, never shards/coins/keys that feed cannon power.
+		if it.Currency == "jade" {
+			return fmt.Errorf("shop item %s is jade-priced but grants gameplay items (pay-to-win)", it.ID)
+		}
+	}
 	for _, b := range CosmeticBundleCatalog {
 		if b.CombatBonus != 0 {
 			return fmt.Errorf("bundle %s violates combat_bonus == 0 invariant (got %d)", b.ID, b.CombatBonus)

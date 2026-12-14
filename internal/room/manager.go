@@ -86,6 +86,7 @@ type seatRecord struct {
 	cannonPowerPct uint32
 	cannonBet      uint32
 	initialCoins   int64
+	walletSynced   int64 // seat coins already reflected in the player.Store wallet
 	coins          int64
 	aimAngleDeg    float32
 	online         bool
@@ -134,6 +135,7 @@ type fishRecord struct {
 	attackWarnSent  bool              // whether 2.5s pre-attack warning telegraph was broadcast for this cycle
 	exposedPct      uint32            // 0 / 20 / 35 Boss Expose vulnerability percentage
 	exposedUntilMs  uint64            // Boss Expose expiration timestamp ms
+	bossSpent       int64             // coins humans actually bet on this Boss; caps its loot pool
 }
 
 type Room struct {
@@ -181,6 +183,7 @@ type Manager struct {
 	nextRoomID           atomic.Uint64
 	nextTournamentID     atomic.Uint64
 	settleSeq            atomic.Uint64
+	bootNonce            int64 // keeps settlement idempotency keys unique across restarts
 	factionLeylineScores [3]atomic.Uint32 // [ThreeKingdoms, Liangshan, JourneyWest]
 	stopCh               chan struct{}
 	stopOnce      sync.Once
@@ -204,6 +207,7 @@ func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store
 		rooms:  make(map[uint64]*Room),
 		stopCh: make(chan struct{}),
 	}
+	m.bootNonce = time.Now().UnixNano()
 	m.nextRoomID.Store(1000)
 	m.nextTournamentID.Store(5000)
 	go m.waveLoop()
@@ -290,14 +294,28 @@ func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.Jo
 		seaZone = fishingpb.FishingSeaZone_SEA_SHALLOW
 		cfg = SeaConfigs[seaZone]
 	}
+	desiredRot := req.RotationMode
+	if desiredRot < fishingpb.RotationMode_ROTATION_MODE_NONE || desiredRot > fishingpb.RotationMode_ROTATION_MODE_FACTION_LEYLINE {
+		desiredRot = fishingpb.RotationMode_ROTATION_MODE_NONE
+	}
+	reusable := func(r *Room) bool { // r.mu held
+		if opts.PrivateRoom && req.PreferredRoomId == 0 {
+			return false // creating a fresh private room
+		}
+		return (req.PreferredRoomId == 0 || r.id == req.PreferredRoomId) &&
+			(req.PreferredRoomId != 0 || (r.seaCfg.Zone == seaZone && r.rotationModeLocked() == desiredRot && !r.isPrivate))
+	}
+	// Settle other tables first so the new seat starts from the up-to-date wallet.
+	m.releaseStaleSeats(req.PlayerId, reusable)
 
 	prof := m.store.GetOrCreate(req.PlayerId, req.DisplayName, req.PortraitIndex)
-	startCoins, err := m.bridge.LoadBalance(ctx, req.PlayerId)
-	if err != nil {
-		startCoins = prof.Coins
-	}
-	if prof.Coins > 0 && startCoins == DefaultStartCoins && prof.Coins != DefaultStartCoins {
-		startCoins = prof.Coins
+	startCoins := prof.Coins // standalone: the player.Store wallet is the only authority
+	if _, local := m.bridge.(*platform.MemoryBridge); !local {
+		bal, err := m.bridge.LoadBalance(ctx, req.PlayerId)
+		if err != nil {
+			return nil, fmt.Errorf("platform balance unavailable: %w", err)
+		}
+		startCoins = bal
 	}
 	cLevel, cPower := m.store.GetCannonLevelAndPower(req.PlayerId, prof.EquippedCannon)
 
@@ -307,10 +325,6 @@ func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.Jo
 	var chosen *Room
 	var seatIdx uint32
 
-	desiredRot := req.RotationMode
-	if desiredRot < fishingpb.RotationMode_ROTATION_MODE_NONE || desiredRot > fishingpb.RotationMode_ROTATION_MODE_FACTION_LEYLINE {
-		desiredRot = fishingpb.RotationMode_ROTATION_MODE_NONE
-	}
 	for _, r := range m.rooms {
 		if r.tournament != nil {
 			continue
@@ -320,9 +334,7 @@ func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.Jo
 		}
 		r.mu.Lock()
 		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
-			if r.seats[i].occupied && r.seats[i].playerID == req.PlayerId &&
-				(req.PreferredRoomId == 0 || r.id == req.PreferredRoomId) &&
-				(req.PreferredRoomId != 0 || (r.seaCfg.Zone == seaZone && r.rotationModeLocked() == desiredRot && !r.isPrivate)) {
+			if r.seats[i].occupied && r.seats[i].playerID == req.PlayerId && !r.seats[i].isBot && reusable(r) {
 				chosen = r
 				seatIdx = i
 				break
@@ -335,7 +347,7 @@ func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.Jo
 	}
 
 	if chosen == nil && req.PreferredRoomId != 0 {
-		if r, exists := m.rooms[req.PreferredRoomId]; exists {
+		if r, exists := m.rooms[req.PreferredRoomId]; exists && r.tournament == nil { // tournaments only via EnrollTournament
 			nowMs := m.nowMs()
 			var evictedUpd *fishingpb.FishingSeatUpdate
 			var evictedBond *fishingpb.FishingFactionBondUpdate
@@ -659,6 +671,119 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 	}
 }
 
+// takeWalletDeltaLocked returns the seat's coin change since the last wallet sync and marks it synced.
+// Tournament chips never touch the wallet.
+func (r *Room) takeWalletDeltaLocked(idx uint32) int64 {
+	if r.tournament != nil || idx >= MaxSeatsPerRoom || r.seats[idx].isBot {
+		return 0
+	}
+	s := &r.seats[idx]
+	d := s.coins - s.walletSynced
+	s.walletSynced = s.coins
+	return d
+}
+
+// releaseStaleSeats settles and frees every non-tournament seat pid holds that this join will not reuse,
+// so one wallet never backs two live tables.
+func (m *Manager) releaseStaleSeats(pid uint64, reusable func(r *Room) bool) {
+	type held struct {
+		r      *Room
+		idx    uint32
+		sender Sender
+	}
+	var stale []held
+	m.mu.Lock()
+	for _, r := range m.rooms {
+		if r.tournament != nil {
+			continue
+		}
+		r.mu.Lock()
+		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+			if s := &r.seats[i]; s.occupied && !s.isBot && s.playerID == pid && !reusable(r) {
+				stale = append(stale, held{r, i, s.sender})
+			}
+		}
+		r.mu.Unlock()
+	}
+	m.mu.Unlock()
+	for _, h := range stale {
+		m.Detach(h.r, h.idx, h.sender, true)
+		if h.sender != nil {
+			_ = h.sender.Close()
+		}
+	}
+}
+
+// HasLiveWalletSeat reports whether pid's wallet is currently backing a non-tournament table seat.
+func (m *Manager) HasLiveWalletSeat(pid uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rooms {
+		if r.tournament != nil {
+			continue
+		}
+		r.mu.Lock()
+		for i := uint32(0); i < MaxSeatsPerRoom; i++ {
+			if s := &r.seats[i]; s.occupied && !s.isBot && s.playerID == pid {
+				r.mu.Unlock()
+				return true
+			}
+		}
+		r.mu.Unlock()
+	}
+	return false
+}
+
+// TargetRTP caps the expected coins returned per coin bet on any single shot or skill strike,
+// so no choice of target, hero, buff or bet switch can beat the house.
+const TargetRTP = 0.95
+
+// capCaptureProb clamps prob so prob*expectedReward + refund stays within TargetRTP*cost.
+func capCaptureProb(prob float64, cost, expectedReward, refund int64) float64 {
+	if expectedReward <= 0 {
+		return prob
+	}
+	budget := TargetRTP*float64(cost) - float64(refund)
+	if budget <= 0 {
+		return 0
+	}
+	if limit := budget / float64(expectedReward); prob > limit {
+		return limit
+	}
+	return prob
+}
+
+// sweepRewardEstimateLocked upper-bounds the extra payout of a chain-lightning / shockwave fish:
+// up to 5 swept fish at the room's average multiplier, with the largest sweep bonus stack (~1.6x).
+func (r *Room) sweepRewardEstimateLocked(exceptID uint64, bet uint32) int64 {
+	var sum, n int64
+	for id, f := range r.fishes {
+		if id != exceptID && !f.species.IsBoss {
+			sum += int64(f.species.Multiplier)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	sweep := n
+	if sweep > 5 {
+		sweep = 5
+	}
+	return int64(bet) * sum / n * sweep * 16 / 10
+}
+
+// bagItemCoinValue is the coin shop price of one skill charm, used as its EV budget so a charm bought
+// cheaply never yields a max-bet skill's worth of loot.
+func bagItemCoinValue(itemID string) int64 {
+	for _, it := range player.ShopCatalog {
+		if it.GrantItemID == itemID && it.Currency == "coins" && it.GrantCount > 0 {
+			return it.Price / int64(it.GrantCount)
+		}
+	}
+	return 0
+}
+
 func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat bool) *fishingpb.FishingLeaveTableResponse {
 	if r == nil || seatIdx >= MaxSeatsPerRoom {
 		return &fishingpb.FishingLeaveTableResponse{Success: true}
@@ -666,7 +791,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 	nowMs := m.nowMs()
 	r.mu.Lock()
 	seat := &r.seats[seatIdx]
-	if seat.sender != sender && !releaseSeat {
+	if seat.sender != sender { // stale or replaced session never settles or frees someone else's seat
 		r.mu.Unlock()
 		return &fishingpb.FishingLeaveTableResponse{Success: true, FinalCoins: seat.coins}
 	}
@@ -674,6 +799,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 	finalCoins := seat.coins
 	delta := seat.coins - seat.initialCoins
 	seat.initialCoins = seat.coins
+	walletDelta := r.takeWalletDeltaLocked(seatIdx)
 
 	resp := &fishingpb.FishingLeaveTableResponse{
 		Success:      true,
@@ -721,14 +847,14 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		m.store.SetPresence(pid, false, 0, 0)
 		// Tournament rooms use identical free fair chips; never overwrite main wallet with tournament chips!
 		if !isTournament {
-			m.store.SyncCoins(pid, finalCoins)
+			m.store.AddCoins(pid, walletDelta)
 			seq := m.settleSeq.Add(1)
 			reason := "disconnect_checkpoint"
 			if releaseSeat {
 				reason = "leave_table"
 			}
 			_, _ = m.bridge.CommitSettlement(context.Background(), platform.SettlementCommit{
-				IdempotencyKey: fmt.Sprintf("%d:%d:%d", r.id, pid, seq),
+				IdempotencyKey: fmt.Sprintf("%d:%d:%d:%d", m.bootNonce, r.id, pid, seq),
 				RoomID:         r.id,
 				PlayerID:       pid,
 				DeltaCoins:     delta,
@@ -830,6 +956,12 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 
 	fish, okF := r.fishes[req.FishId]
 	if !okF {
+		r.mu.Unlock()
+		return
+	}
+	// The client names the fish it hit: only accept fish that are actually on the shared stage right now
+	// (generous margin for latency and sprite size). The bullet stays consumed either way.
+	if fx, fy, _, _ := evalFishPosition(fish.info, nowMs, r.frozenUntilMs); fish.info.SpawnTimeMs > nowMs+300 || math.Abs(fx) > 1160 || math.Abs(fy) > 700 {
 		r.mu.Unlock()
 		return
 	}
@@ -941,6 +1073,7 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		if fish.bossDamages == nil {
 			fish.bossDamages = make(map[uint64]uint32)
 		}
+		fish.bossSpent += int64(bullet.bet)
 		if dmg >= fish.info.CurHp {
 			fish.bossDamages[seat.playerID] += fish.info.CurHp
 			fish.info.CurHp = 0
@@ -979,6 +1112,11 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 					bondPct = 125
 				}
 				totalPool = totalPool * bondPct / 100
+			}
+			// Pool is paid from what the table actually bet on the Boss, never from the killer's bet alone
+			// (fixed HP + bet-scaled pool let a max-bet last hit cash out hundreds of times its cost).
+			if capPool := int64(float64(fish.bossSpent) * TargetRTP); totalPool > capPool {
+				totalPool = capPool
 			}
 			killerBonus := totalPool * 40 / 100
 			coopPool := totalPool - killerBonus
@@ -1067,43 +1205,56 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			prob = 0.88
 		}
 		// 单槽免费海印 #4：招财海印（命中悬赏鱼或 >=20倍大鱼返还 20% 当发炮弹灵币）
+		var shotRefund int64
 		if seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_FORTUNE_REFUND) &&
 			(fish.info.IsBounty || fish.species.Multiplier >= 20) {
 			refund := int64(bullet.bet) * 20 / 100
 			if refund < 1 {
 				refund = 1
 			}
+			shotRefund = refund
 			seaSealRefund += refund
 			seat.coins += refund
 		}
+		// Reward if caught: all deterministic payout multipliers, applied before the roll so the
+		// capture chance can be capped to TargetRTP whatever target, hero or buff stack is chosen.
+		caughtReward := int64(bullet.bet) * int64(fish.species.Multiplier)
+		if rotMode == fishingpb.RotationMode_ROTATION_MODE_POLARITY_TIDE && r.rotation != nil {
+			if (r.rotation.activePolarity == 1 && fish.species.Multiplier <= 10) ||
+				(r.rotation.activePolarity == 2 && fish.species.Multiplier >= 15) {
+				caughtReward *= 2
+			}
+		}
+		if bullet.fever {
+			caughtReward = caughtReward * 125 / 100
+		}
+		if seat.portraitIndex == HeroPortraitWuSong && fish.species.Multiplier >= 25 {
+			caughtReward = caughtReward * 112 / 100
+		} else if seat.portraitIndex == HeroPortraitZhuBajie && fish.species.Multiplier < 25 {
+			caughtReward = caughtReward * 110 / 100
+		}
+		if activeBond == fishingpb.FactionBondType_FACTION_BOND_LIANGSHAN {
+			// 梁山聚义阵营羁绊：全桌捕鱼爆金收益 +10%（木潮周提升至 +25%）
+			bondPct := int64(110)
+			if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WOOD_FORTUNE {
+				bondPct = 125
+			}
+			caughtReward = caughtReward * bondPct / 100
+		}
+		if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
+			caughtReward = caughtReward * int64(100+15*(coopFocusCount-1)) / 100
+		}
+		expected := caughtReward
+		switch fish.info.SpecialTag {
+		case fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY:
+			expected = expected * 2 * 120 * 115 / 10000 // upper bound of the golden payout stack below
+		case fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING, fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB:
+			expected += r.sweepRewardEstimateLocked(req.FishId, bullet.bet)
+		}
+		prob = capCaptureProb(prob, int64(bullet.bet), expected, shotRefund)
 		if m.Deterministic || r.rng.Float64() < prob {
 			captured = true
-			reward = int64(bullet.bet) * int64(fish.species.Multiplier)
-			if rotMode == fishingpb.RotationMode_ROTATION_MODE_POLARITY_TIDE && r.rotation != nil {
-				if (r.rotation.activePolarity == 1 && fish.species.Multiplier <= 10) ||
-					(r.rotation.activePolarity == 2 && fish.species.Multiplier >= 15) {
-					reward *= 2
-				}
-			}
-			if bullet.fever {
-				reward = reward * 125 / 100
-			}
-			if seat.portraitIndex == HeroPortraitWuSong && fish.species.Multiplier >= 25 {
-				reward = reward * 112 / 100
-			} else if seat.portraitIndex == HeroPortraitZhuBajie && fish.species.Multiplier < 25 {
-				reward = reward * 110 / 100
-			}
-			if activeBond == fishingpb.FactionBondType_FACTION_BOND_LIANGSHAN {
-				// 梁山聚义阵营羁绊：全桌捕鱼爆金收益 +10%（木潮周提升至 +25%）
-				bondPct := int64(110)
-				if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WOOD_FORTUNE {
-					bondPct = 125
-				}
-				reward = reward * bondPct / 100
-			}
-			if coopFocusCount >= 2 && fish.species.Multiplier >= 25 {
-				reward = reward * int64(100+15*(coopFocusCount-1)) / 100
-			}
+			reward = caughtReward
 
 			// Special Function Fish triggers!
 			switch fish.info.SpecialTag {
@@ -1422,8 +1573,25 @@ func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.Fis
 		return
 	}
 	pid := seat.playerID
+	r.mu.Unlock()
+
+	// Only unlocked cannons may be equipped (locked cannon 6 would otherwise grant +20% for free).
+	var lvl, power uint32
+	unlocked := false
 	if req.CannonId >= 1 && req.CannonId <= 6 {
+		lvl, power, unlocked = m.store.CannonStats(pid, req.CannonId)
+	}
+
+	r.mu.Lock()
+	seat = &r.seats[seatIdx]
+	if !seat.occupied || seat.playerID != pid {
+		r.mu.Unlock()
+		return
+	}
+	if unlocked {
 		seat.cannonID = req.CannonId
+		seat.cannonLevel = lvl
+		seat.cannonPowerPct = power
 	}
 	if req.CannonBet > 0 {
 		bet := req.CannonBet
@@ -1435,14 +1603,6 @@ func (m *Manager) HandleSwitchCannon(r *Room, seatIdx uint32, req *fishingpb.Fis
 		}
 		seat.cannonBet = bet
 	}
-	cID := seat.cannonID
-	r.mu.Unlock()
-
-	lvl, power := m.store.GetCannonLevelAndPower(pid, cID)
-	r.mu.Lock()
-	seat = &r.seats[seatIdx]
-	seat.cannonLevel = lvl
-	seat.cannonPowerPct = power
 	update := &fishingpb.FishingSeatUpdate{
 		RoomId:       r.id,
 		SeatIndex:    seatIdx,
@@ -1611,6 +1771,12 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			}
 		}
 		hits := 0
+		// EV budget per target: coins actually paid (or the bag charm's shop value), spread over the targets.
+		skillBudget := cost
+		if usedBagItem {
+			skillBudget = bagItemCoinValue(bagItemKey)
+		}
+		perTargetCost := skillBudget / int64(maxHits)
 		for fid, f := range r.fishes {
 			if hits >= maxHits {
 				break
@@ -1624,6 +1790,9 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 				if f.exposedPct > 0 && f.exposedUntilMs > nowMs {
 					hitExposed = true
 					dmg = dmg * (100 + f.exposedPct) / 100
+				}
+				if dmg >= f.info.CurHp {
+					dmg = f.info.CurHp - 1 // skills chip armour but never take the Boss last hit / loot pool
 				}
 				if f.bossDamages == nil {
 					f.bossDamages = make(map[uint64]uint32)
@@ -1663,12 +1832,14 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 			if req.Skill == fishingpb.FishingSkillType_SKILL_SURGE && weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_WATER_FROST {
 				skillProb = 0.68
 			}
+			reward := int64(seat.cannonBet) * int64(f.species.Multiplier)
+			if req.Skill == fishingpb.FishingSkillType_SKILL_THUNDER &&
+				seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_CHAIN_ECHO) {
+				reward = reward * 115 / 100
+			}
+			skillProb = capCaptureProb(skillProb, perTargetCost, reward, 0)
+			hits++ // every strike counts, hit or miss (was: rolled until 4 catches)
 			if m.Deterministic || r.rng.Float64() < skillProb {
-				reward := int64(seat.cannonBet) * int64(f.species.Multiplier)
-				if req.Skill == fishingpb.FishingSkillType_SKILL_THUNDER &&
-					seat.equippedSeaSeal == uint32(fishingpb.SeaSealId_SEA_SEAL_CHAIN_ECHO) {
-					reward = reward * 115 / 100
-				}
 				seat.coins += reward
 				seat.coinsWon += reward
 				seat.totalCaught++
@@ -1678,7 +1849,6 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 					FishId: fid, Captured: true, RewardCoins: reward, PlayerCoins: seat.coins,
 					ServerTimeMs: nowMs,
 				})
-				hits++
 			}
 		}
 	}
@@ -1782,7 +1952,7 @@ func (m *Manager) tickAllRooms() {
 		var tournamentSeatUpds []*fishingpb.FishingSeatUpdate
 		var tournamentPayouts []tournamentPayoutJob
 		var raceWinPid uint64
-		var raceWinTotal int64
+		var raceWinDelta int64
 		var raceWinShards uint32
 
 		// Weekly rotation mode timer ticks (Clone vote finalize, Polarity flip, Koi Escort waves)
@@ -1803,7 +1973,7 @@ func (m *Manager) tickAllRooms() {
 		if r.activeRace != nil && r.activeRace.Active && nowMs >= r.activeRace.EndsAtMs {
 			raceUpdate, raceWinPid, _, raceWinShards = r.finishRaceLocked(nowMs)
 			if raceUpdate != nil && raceUpdate.Race.LeaderSeatIndex >= 0 && int(raceUpdate.Race.LeaderSeatIndex) < MaxSeatsPerRoom {
-				raceWinTotal = r.seats[raceUpdate.Race.LeaderSeatIndex].coins
+				raceWinDelta = r.takeWalletDeltaLocked(uint32(raceUpdate.Race.LeaderSeatIndex))
 			}
 		}
 
@@ -1882,7 +2052,7 @@ func (m *Manager) tickAllRooms() {
 		}
 
 		if raceWinPid != 0 {
-			m.store.SyncCoins(raceWinPid, raceWinTotal)
+			m.store.AddCoins(raceWinPid, raceWinDelta)
 			if raceWinShards > 0 {
 				m.store.RecordCapture(raceWinPid, 0, "", 0, false, raceWinShards, 0)
 			}
@@ -1938,6 +2108,7 @@ func (r *Room) reserveSeatLocked(idx uint32, playerID uint64, name string, portr
 		cannonPowerPct: powerPct,
 		cannonBet:      r.seaCfg.DefaultBet,
 		initialCoins:   coins,
+		walletSynced:   coins,
 		coins:          coins,
 		aimAngleDeg:    defaultAngle,
 		online:         false,

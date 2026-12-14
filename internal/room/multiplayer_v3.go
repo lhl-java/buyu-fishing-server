@@ -449,13 +449,14 @@ func (m *Manager) TriggerWheelNow(roomID uint64, seatIdx uint32) *fishingpb.Fish
 	nowMs := m.nowMs()
 	r.mu.Lock()
 	bc, pid, coins, shards := r.triggerWheelLocked(seatIdx, nowMs, m.Deterministic)
+	walletDelta := r.takeWalletDeltaLocked(seatIdx)
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 	if bc == nil {
 		return nil
 	}
 	if pid != 0 {
-		m.store.SyncCoins(pid, bc.WinnerCoins)
+		m.store.AddCoins(pid, walletDelta)
 		if shards > 0 {
 			m.store.RecordCapture(pid, 0, "", 0, false, shards, 0)
 		}
@@ -531,7 +532,7 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 	seat.coins += grantCoins
 	seat.coinsWon += grantCoins
 	pid := seat.playerID
-	finalCoins := seat.coins
+	walletDelta := r.takeWalletDeltaLocked(seatIdx)
 	resp := &fishingpb.FishingRedPacketClaimResponse{
 		RoomId:          r.id,
 		RedPacketId:     req.RedPacketId,
@@ -547,7 +548,7 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	m.store.SyncCoins(pid, finalCoins)
+	m.store.AddCoins(pid, walletDelta)
 	broadcast(targets, resp)
 	return resp
 }
@@ -891,9 +892,9 @@ func (m *Manager) FinishRaceNow(roomID uint64) *fishingpb.FishingRaceBroadcast {
 	nowMs := m.nowMs()
 	r.mu.Lock()
 	out, winPid, _, winShards := r.finishRaceLocked(nowMs)
-	var winTotal int64
+	var winDelta int64
 	if out != nil && out.Race.LeaderSeatIndex >= 0 && int(out.Race.LeaderSeatIndex) < MaxSeatsPerRoom {
-		winTotal = r.seats[out.Race.LeaderSeatIndex].coins
+		winDelta = r.takeWalletDeltaLocked(uint32(out.Race.LeaderSeatIndex))
 	}
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
@@ -901,7 +902,7 @@ func (m *Manager) FinishRaceNow(roomID uint64) *fishingpb.FishingRaceBroadcast {
 		return nil
 	}
 	if winPid != 0 {
-		m.store.SyncCoins(winPid, winTotal)
+		m.store.AddCoins(winPid, winDelta)
 		if winShards > 0 {
 			m.store.RecordCapture(winPid, 0, "", 0, false, winShards, 0)
 		}
