@@ -97,6 +97,10 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/fishing/join-sea", s.handleJoinSeaHTTP)
 	httpMux.HandleFunc("/api/fishing/reissue-ticket", s.handleJoinSeaHTTP)
 	httpMux.HandleFunc("/api/fishing/room-theme", s.handleSetRoomTheme)
+	httpMux.HandleFunc("/api/fishing/table-extras", s.handleTableExtras)
+	httpMux.HandleFunc("/api/fishing/super-weapon/fire", s.handleFireSuperWeapon)
+	httpMux.HandleFunc("/api/fishing/rogue-pick", s.handleRoguePick)
+	httpMux.HandleFunc("/api/fishing/bonus-game/action", s.handleBonusGameAction)
 	httpMux.HandleFunc("/internal/fishing/create-or-join", s.handleInternalCreateOrJoinHTTP)
 
 	// Full Meta-Game APIs backing all 31 UI screens across PC/Android/iOS/WebGL/WeChat

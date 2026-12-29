@@ -110,8 +110,16 @@ type seatRecord struct {
 	titleBadge        string
 	equippedSeaSeal   uint32 // 1..4 free single-slot Sea Seal
 	parryStreakStacks uint32 // 0..5 growing Boss-counter stacks (+8% Boss dmg/stack)
-	catches           map[uint32]*catchBucket
-	sender            Sender
+	laserReady          bool
+	laserBet            uint32
+	roguePerks          []string
+	pendingRogueOffer   []string
+	rogueOfferExpiresMs uint64
+	nextRogueMilestone  uint32
+	bonusGame           *bonusEggGameState
+	lastBonusEggMs      uint64
+	catches             map[uint32]*catchBucket
+	sender              Sender
 }
 
 type bulletRecord struct {
@@ -827,6 +835,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		seat.occupied = false
 		seat.playerID = 0
 		seat.swordReady = false
+		seat.resetTableCasualExtras()
 	}
 	if humans, bots := r.countSeatsLocked(); humans == 0 && bots > 0 {
 		_, _ = r.reconcileBotsLocked(nowMs, true)
@@ -979,6 +988,12 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	var racePts uint32
 	var triggeredSpecial fishingpb.FishSpecialTag
 	var chainFishIDs []uint64
+	var casualTableEvents []*fishingpb.FishingEmoteBroadcast
+	type directEmoteMsg struct {
+		sender Sender
+		msg    *fishingpb.FishingEmoteBroadcast
+	}
+	var casualDirectEvents []directEmoteMsg
 	var coopFocusCount uint32
 	var seaSealRefund int64
 	hitExposedBoss := false
@@ -1048,6 +1063,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		// 局内成长叠层被动「破招蓄锋」：每次成功护持反击叠加 +8% Boss 伤害（上限 5 层 = +40%）
 		if seat.parryStreakStacks > 0 {
 			dmg = dmg * (100 + 8*seat.parryStreakStacks) / 100
+		}
+		if seat.hasRoguePerk("boss_breaker") {
+			dmg = dmg * 122 / 100
 		}
 		// 金潮·锋芒周：对 Boss 伤害 +15%
 		if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_METAL_SHARP {
@@ -1248,8 +1266,14 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 		switch fish.info.SpecialTag {
 		case fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY:
 			expected = expected * 2 * 120 * 115 / 10000 // upper bound of the golden payout stack below
-		case fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING, fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB:
+		case fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING,
+			fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB,
+			FishSpecialSameSpeciesNet,
+			FishSpecialVortexCrab:
 			expected += r.sweepRewardEstimateLocked(req.FishId, bullet.bet)
+		case FishSpecialLaserCrate:
+			// Account for the free Azure Dragon Laser super-weapon value so crate capture stays within TargetRTP
+			expected += int64(bullet.bet) * 35
 		}
 		prob = capCaptureProb(prob, int64(bullet.bet), expected, shotRefund)
 		if m.Deterministic || r.rng.Float64() < prob {
@@ -1287,6 +1311,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 						// 鲁智深·禅杖破浪：灵爆震海清场上限 +1 条
 						maxSweep = 5
 					}
+				}
+				if seat.hasRoguePerk("ricochet_plus") {
+					maxSweep++
 				}
 				swept := 0
 				for otherID, other := range r.fishes {
@@ -1358,6 +1385,150 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 					DisplayName:  seat.displayName,
 					ServerTimeMs: nowMs,
 				}
+			case FishSpecialSameSpeciesNet:
+				// 一网打尽 / 大三元：优先秒杀全场所有同类鱼，同类不足时补扫同档鱼
+				triggeredSpecial = FishSpecialSameSpeciesNet
+				maxSweep := MaxSameSpeciesNetSweep
+				if seat.hasRoguePerk("ricochet_plus") {
+					maxSweep++
+				}
+				swept := 0
+				for pass := 0; pass < 2 && swept < maxSweep; pass++ {
+					if pass == 1 && swept >= 2 {
+						break
+					}
+					for otherID, other := range r.fishes {
+						if otherID == req.FishId || other.species.IsBoss || swept >= maxSweep {
+							continue
+						}
+						if pass == 0 && other.species.Index != fish.species.Index {
+							continue
+						}
+						if pass == 1 {
+							diff := int(other.species.Multiplier) - int(fish.species.Multiplier)
+							if diff < -5 || diff > 5 {
+								continue
+							}
+						}
+						sub := int64(bullet.bet) * int64(other.species.Multiplier)
+						if seat.hasRoguePerk("net_magnet") {
+							sub = sub * 115 / 100
+						}
+						reward += sub
+						seat.totalCaught++
+						if seat.catches == nil {
+							seat.catches = make(map[uint32]*catchBucket)
+						}
+						sb, ok := seat.catches[other.species.Index]
+						if !ok {
+							sb = &catchBucket{actorID: other.species.ActorID}
+							seat.catches[other.species.Index] = sb
+						}
+						sb.count++
+						sb.totalCoins += sub
+						chainFishIDs = append(chainFishIDs, otherID)
+						extraCatches = append(extraCatches, extraCatchRecord{
+							spIdx: other.species.Index, actor: other.species.ActorID, reward: sub,
+						})
+						racePts += other.species.Multiplier
+						delete(r.fishes, otherID)
+						swept++
+					}
+				}
+				casualTableEvents = append(casualTableEvents, makeTableEventEmote(r.id, seatIdx, seat.playerID, seat.displayName, "event:same_species_net", map[string]any{
+					"species": fish.species.Name,
+					"count":   swept + 1,
+					"coins":   reward,
+				}, nowMs))
+			case FishSpecialLaserCrate:
+				// 青龙蓄能激光炮：锁定捕获当下炮倍（防高倍切换套利）并通知全桌就绪
+				triggeredSpecial = FishSpecialLaserCrate
+				seat.laserReady = true
+				seat.laserBet = bullet.bet
+				casualTableEvents = append(casualTableEvents, makeTableEventEmote(r.id, seatIdx, seat.playerID, seat.displayName, "event:laser_ready", map[string]any{
+					"seat":      seatIdx,
+					"player_id": seat.playerID,
+					"bet":       bullet.bet,
+				}, nowMs))
+			case FishSpecialVortexCrab:
+				// 玄涡黑洞蟹：在蟹体坐标展开太极灵涡，吸聚并爆破周边鱼群
+				triggeredSpecial = FishSpecialVortexCrab
+				vx, vy, _, _ := evalFishPosition(fish.info, nowMs, r.frozenUntilMs)
+				maxSweep := MaxVortexSweepTargets
+				if seat.hasRoguePerk("ricochet_plus") {
+					maxSweep++
+				}
+				type vCand struct {
+					id   uint64
+					rec  *fishRecord
+					dist float64
+				}
+				var vc []vCand
+				for otherID, other := range r.fishes {
+					if otherID == req.FishId {
+						continue
+					}
+					ox, oy, _, _ := evalFishPosition(other.info, nowMs, r.frozenUntilMs)
+					d := math.Hypot(ox-vx, oy-vy)
+					if d <= VortexCaptureRadius || m.Deterministic {
+						vc = append(vc, vCand{id: otherID, rec: other, dist: d})
+					}
+				}
+				sort.Slice(vc, func(i, j int) bool { return vc[i].dist < vc[j].dist })
+				swept := 0
+				for _, item := range vc {
+					if item.rec.species.IsBoss {
+						if item.rec.info.CurHp > 1 {
+							chip := bullet.bet * 20
+							if seat.hasRoguePerk("boss_breaker") {
+								chip = chip * 122 / 100
+							}
+							if chip >= item.rec.info.CurHp {
+								chip = item.rec.info.CurHp - 1
+							}
+							if item.rec.bossDamages == nil {
+								item.rec.bossDamages = make(map[uint64]uint32)
+							}
+							item.rec.bossDamages[seat.playerID] += chip
+							item.rec.info.CurHp -= chip
+						}
+						continue
+					}
+					if swept >= maxSweep {
+						break
+					}
+					sub := int64(bullet.bet) * int64(item.rec.species.Multiplier)
+					if seat.hasRoguePerk("net_magnet") {
+						sub = sub * 115 / 100
+					}
+					reward += sub
+					seat.totalCaught++
+					if seat.catches == nil {
+						seat.catches = make(map[uint32]*catchBucket)
+					}
+					sb, ok := seat.catches[item.rec.species.Index]
+					if !ok {
+						sb = &catchBucket{actorID: item.rec.species.ActorID}
+						seat.catches[item.rec.species.Index] = sb
+					}
+					sb.count++
+					sb.totalCoins += sub
+					chainFishIDs = append(chainFishIDs, item.id)
+					extraCatches = append(extraCatches, extraCatchRecord{
+						spIdx: item.rec.species.Index, actor: item.rec.species.ActorID, reward: sub,
+					})
+					racePts += item.rec.species.Multiplier
+					delete(r.fishes, item.id)
+					swept++
+				}
+				casualTableEvents = append(casualTableEvents, makeTableEventEmote(r.id, seatIdx, seat.playerID, seat.displayName, "event:vortex_burst", map[string]any{
+					"seat":     seatIdx,
+					"x":        vx,
+					"y":        vy,
+					"count":    swept + 1,
+					"coins":    reward,
+					"fish_ids": chainFishIDs,
+				}, nowMs))
 			}
 
 			seat.coins += reward
@@ -1428,6 +1599,14 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 			// 火潮·狂暴周：全桌仙气蓄力 +30%
 			gainEnergy = gainEnergy * 130 / 100
 		}
+		if seat.hasRoguePerk("fever_surge") {
+			gainEnergy = gainEnergy * 135 / 100
+		}
+		if seat.hasRoguePerk("lucky_shower") && seat.totalCaught%6 == 0 {
+			gainEnergy += 15
+			dropShards++
+			seat.shardsGained++
+		}
 		seat.spiritEnergy += gainEnergy
 		if seat.spiritEnergy >= 100 {
 			seat.spiritEnergy = 0
@@ -1436,7 +1615,25 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 				// 赵云·常山银枪：狂暴持续延长至 10 秒
 				feverDur = 10000
 			}
+			if seat.hasRoguePerk("fever_surge") {
+				feverDur += 2500
+			}
 			seat.feverUntilMs = nowMs + feverDur
+		}
+
+		// 肉鸽免费三选一局内词条（离桌自动清零）+ 龙宫砸金蛋免费连环彩蛋
+		if !seat.isBot && seat.sender != nil {
+			if offerEv := r.maybeTriggerRogueOfferLocked(seatIdx, fish.species.IsBoss, nowMs); offerEv != nil {
+				casualDirectEvents = append(casualDirectEvents, directEmoteMsg{sender: seat.sender, msg: offerEv})
+			}
+			triggerEgg := fish.species.IsBoss ||
+				(fish.species.Multiplier >= 40 && (m.Deterministic || r.rng.Intn(100) < 35)) ||
+				(triggeredSpecial == fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY && !m.Deterministic && r.rng.Intn(100) < 30)
+			if triggerEgg {
+				if eggEv := r.maybeStartBonusEggLocked(seatIdx, bullet.bet, fish.species.Name, nowMs); eggEv != nil {
+					casualDirectEvents = append(casualDirectEvents, directEmoteMsg{sender: seat.sender, msg: eggEv})
+				}
+			}
 		}
 
 		// 三界灵脉·阵营争锋周：捕获同步计入全服阵营灵脉占领度
@@ -1561,6 +1758,12 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	}
 	if rotationUpdate != nil {
 		broadcast(targets, rotationUpdate)
+	}
+	for _, ce := range casualTableEvents {
+		broadcast(targets, ce)
+	}
+	for _, de := range casualDirectEvents {
+		_ = de.sender.SendProto(de.msg)
 	}
 }
 
@@ -1709,6 +1912,12 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 		r.rotation.cloneSkill == req.Skill {
 		// 万炮同源·克隆狂欢：胜出仙法灵币消耗减半
 		cost = cost / 2
+	}
+	if cost > 0 && seat.hasRoguePerk("skill_frugal") {
+		cost = cost * 75 / 100
+		if cost < 1 {
+			cost = 1
+		}
 	}
 	if seat.coins < cost {
 		r.mu.Unlock()
@@ -1959,6 +2168,7 @@ func (m *Manager) tickAllRooms() {
 		var rotBroadcast *fishingpb.FishingRotationBroadcast
 		var rotSeatUpds []*fishingpb.FishingSeatUpdate
 		rotBroadcast, rotSeatUpds = r.tickRotationLocked(nowMs, m)
+		casualTickEvents := r.tickCasualExtrasLocked(nowMs)
 
 		// Fair Multi-Round Tournament timer settlement & automatic escalation
 		if r.tournament != nil && !r.tournament.finished && nowMs >= r.tournament.roundEndsMs {
@@ -2029,7 +2239,7 @@ func (m *Manager) tickAllRooms() {
 				batch = r.spawnWaveLocked(nowMs, 2, true)
 				r.notifyBotsWaveEventLocked(true, false, nowMs)
 			case r.waveCount%5 == 0:
-				formations := []string{"八卦灵阵", "双龙戏珠", "锦鲤长河", "灵龟护阵"}
+				formations := []string{"八卦灵阵", "双龙戏珠", "锦鲤长河", "灵龟护阵", "一网打尽潮"}
 				name := formations[int(r.waveCount/5)%len(formations)]
 				batch = r.spawnFormationLocked(nowMs, name)
 				r.notifyBotsWaveEventLocked(false, true, nowMs)
@@ -2083,6 +2293,9 @@ func (m *Manager) tickAllRooms() {
 			if tournamentUpdate != nil {
 				broadcast(targets, tournamentUpdate)
 			}
+			for _, cte := range casualTickEvents {
+				broadcast(targets, cte)
+			}
 		}
 	}
 }
@@ -2099,20 +2312,21 @@ func (r *Room) reserveSeatLocked(idx uint32, playerID uint64, name string, portr
 		defaultAngle = 270
 	}
 	r.seats[idx] = seatRecord{
-		occupied:       true,
-		playerID:       playerID,
-		displayName:    name,
-		portraitIndex:  portrait,
-		cannonID:       cannonID,
-		cannonLevel:    cannonLevel,
-		cannonPowerPct: powerPct,
-		cannonBet:      r.seaCfg.DefaultBet,
-		initialCoins:   coins,
-		walletSynced:   coins,
-		coins:          coins,
-		aimAngleDeg:    defaultAngle,
-		online:         false,
-		catches:        make(map[uint32]*catchBucket),
+		occupied:           true,
+		playerID:           playerID,
+		displayName:        name,
+		portraitIndex:      portrait,
+		cannonID:           cannonID,
+		cannonLevel:        cannonLevel,
+		cannonPowerPct:     powerPct,
+		cannonBet:          r.seaCfg.DefaultBet,
+		initialCoins:       coins,
+		walletSynced:       coins,
+		coins:              coins,
+		aimAngleDeg:        defaultAngle,
+		online:             false,
+		nextRogueMilestone: 10,
+		catches:            make(map[uint32]*catchBucket),
 	}
 }
 
@@ -2288,52 +2502,7 @@ func (r *Room) startNewBountyLocked(nowMs uint64) *fishingpb.TableBountyInfo {
 }
 
 func (r *Room) spawnFormationLocked(nowMs uint64, formationName string) *fishingpb.FishSpawnBatch {
-	batch := &fishingpb.FishSpawnBatch{
-		RoomId:        r.id,
-		ServerTimeMs:  nowMs,
-		FormationName: formationName,
-	}
-	// Spawn a choreographed 8-fish Daoist wave moving in a synchronized sinusoidal/arc pattern
-	const count = 8
-	for i := 0; i < count; i++ {
-		var sp FishSpecies
-		if i == 0 || i == count-1 {
-			sp = SpeciesByIndex(r.seaCfg.MaxSpecies)
-		} else {
-			sp = SpeciesByIndex(r.seaCfg.MinSpecies + uint32(i%5))
-		}
-		r.nextFishID++
-		fid := r.nextFishID
-		phase := float64(i) / float64(count) * math.Pi * 2.0
-		yOff := float32(math.Sin(phase) * 220.0)
-		startDelay := uint64(i * 320)
-		info := &fishingpb.FishEntityInfo{
-			FishId:       fid,
-			SpeciesIndex: sp.Index,
-			ActorId:      sp.ActorID,
-			PathId:       100 + uint32(i),
-			SpawnTimeMs:  nowMs + startDelay,
-			DurationMs:   15000,
-			Multiplier:   sp.Multiplier,
-			IsBoss:       false,
-			MaxHp:        1,
-			CurHp:        1,
-			StartX:       -1080,
-			StartY:       yOff,
-			CtrlX:        0,
-			CtrlY:        -yOff * 0.8,
-			EndX:         1080,
-			EndY:         yOff,
-			IsBounty:     r.activeBounty != nil && r.activeBounty.TargetSpeciesIdx == sp.Index,
-		}
-		r.fishes[fid] = &fishRecord{
-			info:      info,
-			species:   sp,
-			expiresAt: time.Now().Add(24 * time.Second),
-		}
-		batch.Fishes = append(batch.Fishes, info)
-	}
-	return batch
+	return r.spawnChoreographedFormationLocked(nowMs, formationName)
 }
 
 func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishingpb.FishSpawnBatch {
@@ -2378,14 +2547,20 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 		if !sp.IsBoss {
 			roll := r.rng.Intn(100)
 			switch {
-			case roll < 7:
+			case roll < 6:
 				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING
-			case roll < 13:
+			case roll < 11:
 				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_SHOCKWAVE_BOMB
-			case roll < 21:
+			case roll < 17:
 				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY
-			case roll < 25:
+			case roll < 21:
 				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_SWORD_CRATE
+			case roll < 25:
+				specialTag = FishSpecialSameSpeciesNet
+			case roll < 28:
+				specialTag = FishSpecialLaserCrate
+			case roll < 31:
+				specialTag = FishSpecialVortexCrab
 			}
 		}
 
