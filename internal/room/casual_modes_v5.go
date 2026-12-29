@@ -95,16 +95,28 @@ type bonusEggGameState struct {
 }
 
 type TableExtrasSnapshot struct {
-	RoomID            uint64             `json:"room_id"`
-	PlayerID          uint64             `json:"player_id"`
-	LaserReady        bool               `json:"laser_ready"`
-	LaserBet          uint32             `json:"laser_bet"`
-	ActiveRoguePerks  []RoguePerkSpec    `json:"active_rogue_perks"`
-	PendingRogueOffer []RoguePerkSpec    `json:"pending_rogue_offer"`
-	BonusEggActive    bool               `json:"bonus_egg_active"`
-	BonusEggStage     int                `json:"bonus_egg_stage"`
-	BonusEggCoins     int64              `json:"bonus_egg_coins"`
-	BonusEggSource    string             `json:"bonus_egg_source"`
+	RoomID            uint64          `json:"room_id"`
+	RoomCode          string          `json:"room_code"`
+	PlayerID          uint64          `json:"player_id"`
+	LaserReady        bool            `json:"laser_ready"`
+	LaserBet          uint32          `json:"laser_bet"`
+	ActiveRoguePerks  []RoguePerkSpec `json:"active_rogue_perks"`
+	PendingRogueOffer []RoguePerkSpec `json:"pending_rogue_offer"`
+	BonusEggActive    bool            `json:"bonus_egg_active"`
+	BonusEggStage     int             `json:"bonus_egg_stage"`
+	BonusEggCoins     int64           `json:"bonus_egg_coins"`
+	BonusEggSource    string          `json:"bonus_egg_source"`
+	CoopResonancePct  uint32          `json:"coop_resonance_pct"`
+	CoopUltimateReady bool            `json:"coop_ultimate_ready"`
+	TemplateCode      string          `json:"template_code,omitempty"`
+	TemplateTitle     string          `json:"template_title,omitempty"`
+	BlitzActive       bool            `json:"blitz_active"`
+	BlitzEndsAtMs     uint64          `json:"blitz_ends_at_ms,omitempty"`
+	BlitzTargetScore  int64           `json:"blitz_target_score,omitempty"`
+	BlitzChallenger   string          `json:"blitz_challenger,omitempty"`
+	SlowBrainStance   string          `json:"slow_brain_stance,omitempty"`
+	SlowBrainTaunt    string          `json:"slow_brain_taunt,omitempty"`
+	CompanionPetID    string          `json:"companion_pet_id,omitempty"`
 }
 
 type LaserFireResult struct {
@@ -329,10 +341,30 @@ func (m *Manager) GetTableExtras(roomID, playerID uint64) (TableExtrasSnapshot, 
 	defer r.mu.Unlock()
 	seat := &r.seats[seatIdx]
 	out := TableExtrasSnapshot{
-		RoomID:     r.id,
-		PlayerID:   playerID,
-		LaserReady: seat.laserReady,
-		LaserBet:   seat.laserBet,
+		RoomID:            r.id,
+		RoomCode:          r.roomCode,
+		PlayerID:          playerID,
+		LaserReady:        seat.laserReady,
+		LaserBet:          seat.laserBet,
+		CoopResonancePct:  r.coopResonancePct,
+		CoopUltimateReady: r.coopResonancePct >= CoopResonanceMax,
+	}
+	if r.workshopTemplate != nil {
+		out.TemplateCode = r.workshopTemplate.Code
+		out.TemplateTitle = r.workshopTemplate.Title
+	}
+	if r.blitz != nil && !r.blitz.Settled {
+		out.BlitzActive = true
+		out.BlitzEndsAtMs = r.blitz.EndsAtMs
+		out.BlitzTargetScore = r.blitz.TargetScore
+		out.BlitzChallenger = r.blitz.ChallengerName
+	}
+	if r.activeMacro != nil && m.nowMs() < r.activeMacro.ExpiresAtMs {
+		out.SlowBrainStance = r.activeMacro.Stance
+		out.SlowBrainTaunt = r.activeMacro.TauntLine
+	}
+	if m.store != nil {
+		out.CompanionPetID = m.store.GetEquippedCompanionPet(playerID)
 	}
 	for _, id := range seat.roguePerks {
 		if sp, ok := FindRoguePerk(id); ok {

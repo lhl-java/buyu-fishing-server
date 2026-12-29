@@ -1183,12 +1183,17 @@ func grantCosmeticLocked(p *Profile, cosmeticID string) {
 		p.OwnedCosmetics = append(p.OwnedCosmetics, cosmeticID)
 	}
 	delete(p.ActiveCosmeticTrials, cosmeticID)
+	clearRevokedGiftHardGateIfPurchasedLocked(p, cosmeticID)
 	if item := findCosmetic(cosmeticID); item != nil && p.EquippedCosmetics[item.Slot] == "" {
 		p.EquippedCosmetics[item.Slot] = item.ID
 	}
 }
 
 func resolveEffectiveSlotCosmeticLocked(p *Profile, slot string, nowMs int64) string {
+	// Active 1-match trial takes top priority while seated in a match (auto-reclaimed on leave).
+	if mcid := p.ActiveMatchTrials[slot]; mcid != "" {
+		return mcid
+	}
 	// Active 1h trial overrides slot temporarily so players experience the cosmetic live in rooms!
 	for cid, exp := range p.ActiveCosmeticTrials {
 		if exp > nowMs {
@@ -1198,8 +1203,14 @@ func resolveEffectiveSlotCosmeticLocked(p *Profile, slot string, nowMs int64) st
 		}
 	}
 	cid := p.EquippedCosmetics[slot]
-	if cid != "" && hasString(p.OwnedCosmetics, cid) {
+	if cid == DefaultFreeCompanionPetID && slot == SlotCompanionPet {
+		return DefaultFreeCompanionPetID
+	}
+	if cid != "" && hasString(p.OwnedCosmetics, cid) && !isBlockedByRevokedGiftHardGateLocked(p, cid) {
 		return cid
+	}
+	if slot == SlotCompanionPet {
+		return DefaultFreeCompanionPetID
 	}
 	return ""
 }
@@ -1263,6 +1274,7 @@ func (s *Store) BuyCosmetic(playerID uint64, cosmeticID string) (Profile, string
 	}
 	p.OwnedCosmetics = append(p.OwnedCosmetics, item.ID)
 	delete(p.ActiveCosmeticTrials, item.ID)
+	clearRevokedGiftHardGateIfPurchasedLocked(p, item.ID)
 	p.EquippedCosmetics[item.Slot] = item.ID
 	s.persistLocked()
 	return cloneProfile(p), fmt.Sprintf("已直购并佩戴纯外观「%s」（0 数值加成）！", item.Title), nil
@@ -1289,7 +1301,10 @@ func (s *Store) EquipCosmetic(playerID uint64, slot, cosmeticID string) (Profile
 	if item == nil {
 		return Profile{}, "", errors.New("外观不存在")
 	}
-	if !hasString(p.OwnedCosmetics, item.ID) {
+	if isBlockedByRevokedGiftHardGateLocked(p, item.ID) {
+		return Profile{}, "", errors.New("该受赠外观因赠礼方支付撤单已被风控位图锁定回收，如需穿戴请自行解锁")
+	}
+	if item.ID != DefaultFreeCompanionPetID && !hasString(p.OwnedCosmetics, item.ID) {
 		return Profile{}, "", errors.New("尚未拥有该外观，请先免费试穿或在纯外观商城解锁")
 	}
 	p.EquippedCosmetics[item.Slot] = item.ID
@@ -1964,6 +1979,7 @@ func (s *Store) RevokeGiftedCosmetic(giftID, reason string) (Profile, string, er
 		}
 	}
 
+	markRevokedGiftHardGateLocked(recip, entry.TargetID)
 	if entry.TargetKind == "travel_pass" {
 		delete(recip.TravelPassBookDeluxeOwned, entry.TargetID)
 		if b := findTravelPassBook(entry.TargetID); b != nil && b.LegacyEntitlement != "" {

@@ -185,6 +185,17 @@ func (r *Room) newBotBrainLocked(p botPersona, nowMs uint64) *botBrainState {
 		cadenceScale:        scale,
 		chattiness:          0.75 + r.rng.Float64()*0.55,
 	}
+	if r.workshopTemplate != nil {
+		switch r.workshopTemplate.BotPersonality {
+		case "aggressive_boss":
+			b.archetype = botStyleBossHunter
+		case "tactical_coop":
+			b.archetype = botStyleTacticalSupport
+		case "trickster_feint":
+			b.archetype = botStyleTacticalSupport
+			b.cadenceScale *= 0.86
+		}
+	}
 	switch p.archetype {
 	case botStyleBossHunter:
 		b.jitterDeg = 3.2 + r.rng.Float64()*1.8
@@ -1038,6 +1049,9 @@ func (r *Room) maybeAdjustBotBetLocked(seatIdx uint32, nowMs uint64, hasBoss, bo
 		desiredIdx += 2
 	} else if hasBoss {
 		desiredIdx++
+	}
+	if r.activeMacro != nil && nowMs < r.activeMacro.ExpiresAtMs {
+		desiredIdx += r.activeMacro.BetTierBias
 	}
 	// Slight human whim variance (-1, 0, +1)
 	desiredIdx += r.rng.Intn(3) - 1
@@ -1964,6 +1978,9 @@ func (r *Room) tickBotsStepLocked(nowMs uint64, deterministic bool, mgr *Manager
 		})
 
 		if !isStrayShot {
+			if ev := r.addCoopResonanceLocked(i, 3, nowMs); ev != nil {
+				out.emotes = append(out.emotes, ev)
+			}
 			r.botHits = append(r.botHits, pendingBotHit{
 				seatIndex: i,
 				playerID:  sr.playerID,
@@ -2088,6 +2105,7 @@ func (m *Manager) tickBotsAllRooms() {
 		targets := r.allSendersLocked()
 		r.mu.Unlock()
 		m.broadcastBotOutput(targets, out)
+		m.maybeDispatchSlowBrainAsync(r, nowMs)
 	}
 }
 

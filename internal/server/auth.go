@@ -35,11 +35,16 @@ var publicPaths = map[string]bool{
 	"/api/server-list":          true,
 	"/api/fishing/rooms":        true,
 	"/api/player/login":         true, // authenticates itself (issues / refreshes the session token)
+	"/api/auth/channel-login":   true, // authenticates channel code/ticket & issues session token
+	"/api/pay/callback":         true, // verified via X-Channel-Signature HMAC webhook
+	"/api/ad/callback":          true, // verified via X-Channel-Signature HMAC S2S callback
 	"/api/shop/catalog":         true,
 	"/api/ranking":              true,
 	"/api/monetization/catalog": true,
 	"/api/tournament/catalog":   true,
 	"/api/gameplay/rotation":    true,
+	"/api/workshop/templates":   true,
+	"/api/llm/status":           true,
 }
 
 // Platform / ops endpoints guarded by X-Internal-Key instead of a player session.

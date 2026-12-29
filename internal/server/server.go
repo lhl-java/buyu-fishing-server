@@ -37,9 +37,11 @@ type Config struct {
 }
 
 type Server struct {
-	cfg     Config
-	store   *player.Store
-	manager *room.Manager
+	cfg       Config
+	store     *player.Store
+	manager   *room.Manager
+	guard     *SecurityGuard
+	channelGW *platform.ChannelGateway
 
 	httpLn net.Listener
 	tcpLn  net.Listener
@@ -59,10 +61,16 @@ func New(cfg Config) *Server {
 		cfg.RequireReceipt = true
 	}
 	store := player.NewStore(cfg.SavePath)
+	auditPath := ""
+	if cfg.SavePath != "" {
+		auditPath = cfg.SavePath + ".audit.jsonl"
+	}
 	return &Server{
-		cfg:     cfg,
-		store:   store,
-		manager: room.NewManager(cfg.TicketSecret, cfg.Platform, store),
+		cfg:       cfg,
+		store:     store,
+		manager:   room.NewManager(cfg.TicketSecret, cfg.Platform, store),
+		guard:     NewSecurityGuard(auditPath),
+		channelGW: platform.NewChannelGatewayFromEnv(cfg.Dev, cfg.TicketSecret),
 	}
 }
 
@@ -149,8 +157,27 @@ func (s *Server) Start() error {
 	httpMux.HandleFunc("/api/gameplay/rotation", s.handleGameplayRotationCatalog)
 	httpMux.HandleFunc("/api/player/sea-seal", s.handleEquipSeaSeal)
 
+	// V6 Differentiated Gameplay (6-char Share Codes, Co-op Dragon Soul Ultimate, Custom PVE Workshop, 90s Blitz & Seed Duel, Free LLM Status)
+	httpMux.HandleFunc("/api/workshop/templates", s.handleWorkshopList)
+	httpMux.HandleFunc("/api/workshop/save", s.handleWorkshopSave)
+	httpMux.HandleFunc("/api/fishing/join-code", s.handleJoinBySixCharCode)
+	httpMux.HandleFunc("/api/fishing/coop-ultimate", s.handleTriggerCoopUltimate)
+	httpMux.HandleFunc("/api/fishing/blitz/start", s.handleBlitzStart)
+	httpMux.HandleFunc("/api/fishing/blitz/settle", s.handleBlitzSettle)
+	httpMux.HandleFunc("/api/llm/status", s.handleFreeLLMStatus)
+
+	// V6 Companion Pets 1-Match Trial, 8.5-Fold Bundle Quote, 45s Interactive Tutorial & Real Channel Auth/Pay/Ad Webhooks
+	httpMux.HandleFunc("/api/monetization/start-match-trial", s.handleStartMatchTrial)
+	httpMux.HandleFunc("/api/monetization/bundle-quote", s.handleBundleQuote)
+	httpMux.HandleFunc("/api/player/tutorial", s.handlePlayerTutorialUpdate)
+	httpMux.HandleFunc("/api/auth/channel-login", s.handleChannelLogin)
+	httpMux.HandleFunc("/api/pay/create-order", s.handlePayCreateOrder)
+	httpMux.HandleFunc("/api/pay/callback", s.handlePayWebhookCallback)
+	httpMux.HandleFunc("/api/pay/reconcile", s.handlePayReconcile)
+	httpMux.HandleFunc("/api/ad/callback", s.handleRewardedAdCallback)
+
 	s.httpSv = &http.Server{
-		Handler:           withCORS(s.withAuth(httpMux)),
+		Handler:           withCORS(s.withRateLimitAndReplayGuard(s.withAuth(httpMux))),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,
@@ -188,6 +215,9 @@ func (s *Server) Close() {
 	if s.store != nil {
 		s.store.Close()
 	}
+	if s.guard != nil {
+		s.guard.Close()
+	}
 	if s.httpSv != nil {
 		_ = s.httpSv.Close()
 	}
@@ -202,7 +232,7 @@ func (s *Server) Close() {
 func withCORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, X-Internal-Key, X-Session-Token, X-Client-Request-Id, X-Client-Nonce, X-Client-Timestamp, X-Channel-Signature")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Max-Age", "86400")
 		if r.Method == http.MethodOptions {
@@ -603,16 +633,23 @@ func (s *Server) handleMonetizationBuyCosmetic(w http.ResponseWriter, r *http.Re
 
 func (s *Server) handleMonetizationBuyBundle(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		PlayerID uint64 `json:"player_id"`
-		BundleID string `json:"bundle_id"`
+		PlayerID       uint64 `json:"player_id"`
+		BundleID       string `json:"bundle_id"`
+		ExpectedPrice  int64  `json:"expected_price"`
+		QuoteSignature string `json:"quote_signature"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.PlayerID == 0 {
 		writeJSON(w, map[string]any{"code": 400, "error": "invalid request"})
 		return
 	}
-	prof, paid, msg, err := s.store.BuyCosmeticBundle(req.PlayerID, req.BundleID)
+	prof, paid, msg, err := s.store.BuyCosmeticBundleWithQuote(req.PlayerID, req.BundleID, req.ExpectedPrice, req.QuoteSignature)
 	if err != nil {
-		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
+		code := 400
+		if strings.HasPrefix(err.Error(), "QUOTE_MISMATCH:") {
+			code = 409
+			w.WriteHeader(http.StatusConflict)
+		}
+		writeJSON(w, map[string]any{"code": code, "quoted_price": paid, "error": err.Error(), "profile": prof})
 		return
 	}
 	s.manager.RefreshLiveSeatCosmetics(req.PlayerID)
@@ -1120,6 +1157,7 @@ type joinSeaHTTPResp struct {
 	Code              int    `json:"code"`
 	Error             string `json:"error,omitempty"`
 	RoomID            uint64 `json:"room_id"`
+	RoomCode          string `json:"room_code,omitempty"`
 	SeaZone           uint32 `json:"sea_zone"`
 	SeatIndex         uint32 `json:"seat_index"`
 	IsPrivate         bool   `json:"is_private"`
@@ -1171,6 +1209,7 @@ func (s *Server) handleJoinSeaHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, joinSeaHTTPResp{
 		Code:              0,
 		RoomID:            res.RoomId,
+		RoomCode:          s.manager.GetRoomCode(res.RoomId),
 		SeaZone:           uint32(res.SeaZone),
 		SeatIndex:         res.SeatIndex,
 		IsPrivate:         isPriv,
@@ -1233,14 +1272,29 @@ const battleSessionIdleTimeout = 90 * time.Second
 
 func (s *Server) serveTCPConn(conn net.Conn) {
 	defer conn.Close()
+	ip := extractAddrIP(conn.RemoteAddr())
+	if !s.guard.AcquireConn(ip) {
+		return
+	}
+	defer s.guard.ReleaseConn(ip)
 	sender := &tcpSender{conn: conn}
 	s.runSessionLoop(sender, func() (codec.Frame, error) {
 		_ = conn.SetReadDeadline(time.Now().Add(battleSessionIdleTimeout))
-		return codec.ReadStreamFrame(conn)
+		fr, err := codec.ReadStreamFrame(conn)
+		if err == nil && len(fr.Payload) > MaxBattleFrameBytes {
+			return codec.Frame{}, fmt.Errorf("frame payload exceeds %d bytes", MaxBattleFrameBytes)
+		}
+		return fr, err
 	})
 }
 
 func (s *Server) handleWSConnection(w http.ResponseWriter, r *http.Request) {
+	ip := extractClientIP(r)
+	if !s.guard.AcquireConn(ip) {
+		http.Error(w, "too many concurrent connections from IP", http.StatusTooManyRequests)
+		return
+	}
+	defer s.guard.ReleaseConn(ip)
 	ws, err := codec.UpgradeWebSocket(w, r)
 	if err != nil {
 		return
@@ -1252,6 +1306,9 @@ func (s *Server) handleWSConnection(w http.ResponseWriter, r *http.Request) {
 		msg, err := ws.ReadBinaryMessage()
 		if err != nil {
 			return codec.Frame{}, err
+		}
+		if len(msg) > MaxBattleFrameBytes {
+			return codec.Frame{}, fmt.Errorf("ws message exceeds %d bytes", MaxBattleFrameBytes)
 		}
 		frame, _, err := codec.DecodeFrameBytes(msg)
 		return frame, err

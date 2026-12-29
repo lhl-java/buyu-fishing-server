@@ -195,6 +195,19 @@ type Profile struct {
 
 	// Free single-slot 4-choose-1 Sea Seal (1..4, 0 Pay-to-Win)
 	EquippedSeaSeal uint32 `json:"equipped_sea_seal"`
+
+	// V6 Companion Pets, 1-Match Trials, Gift Chargeback Bitmap Hard-Gate & 45s Interactive Tutorial
+	MatchTrialUsed         []string                `json:"match_trial_used,omitempty"`
+	ActiveMatchTrials      map[string]string       `json:"active_match_trials,omitempty"`
+	ActiveMatchTrialList   []EquippedCosmeticEntry `json:"active_match_trial_list,omitempty"` // Unity JsonUtility flat array
+	LastExpiredMatchTrials []string                `json:"last_expired_match_trials,omitempty"`
+	RevokedGiftBitmap      uint64                  `json:"revoked_gift_bitmap,omitempty"`
+	RevokedGiftTargets     []string                `json:"revoked_gift_targets,omitempty"`
+	TutorialCompleted      bool                    `json:"tutorial_completed"`
+	TutorialSkipped        bool                    `json:"tutorial_skipped,omitempty"`
+	TutorialStep           uint32                  `json:"tutorial_step"`
+	PreferredTheme         string                  `json:"preferred_theme,omitempty"`
+	PreferredOrientation   string                  `json:"preferred_orientation,omitempty"`
 }
 
 type OnlinePresence struct {
@@ -524,6 +537,7 @@ func (s *Store) newDefaultProfileLocked(playerID uint64, name string, portrait u
 		TournamentTierName:          TournamentTierTable[0].Name,
 		EquippedSeaSeal:             1,
 	}
+	ensureV6CompanionAndTutorialLocked(p)
 	s.players[playerID] = p
 	s.persistLocked()
 	return p
@@ -537,6 +551,7 @@ func (s *Store) GetOrCreate(playerID uint64, name string, portrait uint32) Profi
 		p = s.newDefaultProfileLocked(playerID, name, portrait)
 	} else {
 		ensureMonetizationFieldsLocked(p)
+		ensureV6CompanionAndTutorialLocked(p)
 		ensureTournamentProfileLocked(p)
 		ensureRotationProfileLocked(p)
 		ensureWeeklyGoalsLocked(p)
@@ -1276,5 +1291,11 @@ func cloneProfile(p *Profile) Profile {
 		}
 	}
 	sort.Slice(cp.ActiveTrialList, func(i, j int) bool { return cp.ActiveTrialList[i].CosmeticID < cp.ActiveTrialList[j].CosmeticID })
+
+	cp.ActiveMatchTrialList = make([]EquippedCosmeticEntry, 0, len(cp.ActiveMatchTrials))
+	for slot, cid := range cp.ActiveMatchTrials {
+		cp.ActiveMatchTrialList = append(cp.ActiveMatchTrialList, EquippedCosmeticEntry{Slot: slot, CosmeticID: cid})
+	}
+	sort.Slice(cp.ActiveMatchTrialList, func(i, j int) bool { return cp.ActiveMatchTrialList[i].Slot < cp.ActiveMatchTrialList[j].Slot })
 	return cp
 }

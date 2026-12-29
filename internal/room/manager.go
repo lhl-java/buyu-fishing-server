@@ -62,6 +62,7 @@ type Sender interface {
 
 type RoomSummary struct {
 	RoomID        uint64 `json:"room_id"`
+	RoomCode      string `json:"room_code"`
 	SeaZone       uint32 `json:"sea_zone"`
 	SeaName       string `json:"sea_name"`
 	OccupiedSeats int    `json:"occupied_seats"`
@@ -180,14 +181,30 @@ type Room struct {
 	botPendingEmotes []pendingBotEmote
 	botNextFillMs    uint64
 	botLastEmoteMs   uint64
+
+	// V6 Signature Modes & Async Dual-Brain PVE fields
+	roomCode           string
+	roomSeed           int64
+	coopResonancePct   uint32
+	coopContributors   map[uint32]uint64
+	lastCoopUltimateMs uint64
+	workshopTemplate   *PveWorkshopTemplate
+	blitz              *BlitzRoomState
+	activeMacro        *MacroDirective
+	slowBrainInFlight  bool
+	nextSlowBrainAtMs  uint64
 }
 
 type Manager struct {
-	mu            sync.Mutex
-	secret        []byte
-	bridge        platform.Bridge
-	store         *player.Store
-	rooms            map[uint64]*Room
+	mu                sync.Mutex
+	secret            []byte
+	bridge            platform.Bridge
+	store             *player.Store
+	advisor           *FreeLLMAdvisor
+	rooms             map[uint64]*Room
+	roomCodes         map[string]uint64
+	workshopTemplates map[string]*PveWorkshopTemplate
+	seedDuels         map[string]*SeedDuelRecord
 	nextRoomID           atomic.Uint64
 	nextTournamentID     atomic.Uint64
 	settleSeq            atomic.Uint64
@@ -209,12 +226,14 @@ func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store
 		store = player.NewStore("")
 	}
 	m := &Manager{
-		secret: []byte(ticketSecret),
-		bridge: bridge,
-		store:  store,
-		rooms:  make(map[uint64]*Room),
-		stopCh: make(chan struct{}),
+		secret:  []byte(ticketSecret),
+		bridge:  bridge,
+		store:   store,
+		advisor: NewFreeLLMAdvisor(""),
+		rooms:   make(map[uint64]*Room),
+		stopCh:  make(chan struct{}),
 	}
+	m.initSignatureRegistriesLocked()
 	m.bootNonce = time.Now().UnixNano()
 	m.nextRoomID.Store(1000)
 	m.nextTournamentID.Store(5000)
@@ -224,6 +243,20 @@ func NewManager(ticketSecret string, bridge platform.Bridge, store *player.Store
 }
 
 func (m *Manager) Store() *player.Store { return m.store }
+
+// FindRoomForTest returns the room pointer for deterministic unit tests.
+func (m *Manager) FindRoomForTest(roomID uint64) *Room {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.rooms[roomID]
+}
+
+func (m *Manager) FreeLLMStatus() []ProviderStatusView {
+	if m.advisor == nil {
+		return nil
+	}
+	return m.advisor.StatusViews()
+}
 
 func (m *Manager) Stop() {
 	m.stopOnce.Do(func() { close(m.stopCh) })
@@ -257,6 +290,7 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 		}
 		out = append(out, RoomSummary{
 			RoomID:        r.id,
+			RoomCode:      r.roomCode,
 			SeaZone:       uint32(r.seaCfg.Zone),
 			SeaName:       r.seaCfg.Name,
 			OccupiedSeats: occ,
@@ -272,8 +306,9 @@ func (m *Manager) ListRooms(seaFilter uint32) []RoomSummary {
 
 // JoinRoomOptions controls optional private friend table creation and AI companion fill.
 type JoinRoomOptions struct {
-	PrivateRoom bool
-	AllowBots   *bool
+	PrivateRoom  bool
+	AllowBots    *bool
+	TemplateCode string
 }
 
 func (m *Manager) GetRoomMeta(roomID uint64) (isPrivate bool, hostPlayerID uint64, allowBots bool) {
@@ -476,6 +511,13 @@ func (m *Manager) AllocateSeatWithOptions(ctx context.Context, req *fishingpb.Jo
 			rng:          rand.New(rand.NewSource(time.Now().UnixNano() + int64(id))),
 		}
 		r.initRotationLocked(nowMs, desiredRot)
+		m.assignRoomCodeLocked(r)
+		if opts.TemplateCode != "" {
+			if tpl, exists := m.workshopTemplates[normalizeCode(opts.TemplateCode)]; exists && tpl != nil {
+				cp := *tpl
+				r.workshopTemplate = &cp
+			}
+		}
 		r.reserveSeatLocked(0, req.PlayerId, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, startCoins)
 		r.seats[0].equippedSeaSeal = prof.EquippedSeaSeal
 		r.spawnWaveLocked(nowMs, 8, false)
@@ -848,14 +890,17 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		Seat:         seat.toProto(seatIdx),
 		ServerTimeMs: nowMs,
 	}
-	isTournament := r.tournament != nil
+	isSpecialAmmoRoom := r.tournament != nil || r.blitz != nil
 	others := r.allSendersLocked()
 	r.mu.Unlock()
 
 	if pid != 0 {
 		m.store.SetPresence(pid, false, 0, 0)
-		// Tournament rooms use identical free fair chips; never overwrite main wallet with tournament chips!
-		if !isTournament {
+		if releaseSeat {
+			m.store.ExpireMatchTrials(pid)
+		}
+		// Tournament & Blitz Climax rooms use dedicated fair chips; never overwrite main wallet with mode chips!
+		if !isSpecialAmmoRoom {
 			m.store.AddCoins(pid, walletDelta)
 			seq := m.settleSeq.Add(1)
 			reason := "disconnect_checkpoint"
@@ -907,6 +952,7 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 	seat.aimAngleDeg = req.AimAngleDeg
 	seat.lastFireMs = nowMs
 	pid := seat.playerID
+	coopReadyEv := r.addCoopResonanceLocked(seatIdx, 4, nowMs)
 
 	r.nextBulletID++
 	bid := r.nextBulletID
@@ -937,6 +983,9 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 
 	m.store.RecordShot(pid)
 	broadcast(targets, msg)
+	if coopReadyEv != nil {
+		broadcast(targets, coopReadyEv)
+	}
 	return nil, true
 }
 
