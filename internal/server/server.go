@@ -26,6 +26,7 @@ type Config struct {
 	WSAddr       string
 	PublicHost   string
 	PublicWSTLS  bool
+	PublicWSPort uint16
 	TicketSecret string
 	InternalKey  string
 	SavePath       string
@@ -76,6 +77,15 @@ func New(cfg Config) *Server {
 
 func (s *Server) Manager() *room.Manager { return s.manager }
 func (s *Server) Store() *player.Store   { return s.store }
+
+// AdvertisedWSPort keeps direct connections and ephemeral test listeners working
+// while allowing the TLS proxy to listen on a different public port.
+func (s *Server) AdvertisedWSPort() uint32 {
+	if s.cfg.PublicWSPort != 0 {
+		return uint32(s.cfg.PublicWSPort)
+	}
+	return s.WSPort()
+}
 
 func (s *Server) Start() error {
 	if err := s.cfg.validate(); err != nil {
@@ -1122,7 +1132,7 @@ func (s *Server) handleTournamentJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	joinResp, tournamentID, cupTitle, err := s.manager.EnrollTournament(
 		r.Context(), req.PlayerID, req.DisplayName, req.PortraitIndex, req.CupID,
-		s.cfg.PublicHost, s.TCPPort(), s.WSPort(),
+		s.cfg.PublicHost, s.TCPPort(), s.AdvertisedWSPort(),
 	)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})
@@ -1204,7 +1214,7 @@ func (s *Server) handleJoinSeaHTTP(w http.ResponseWriter, r *http.Request) {
 	}, room.JoinRoomOptions{
 		PrivateRoom: body.PrivateRoom,
 		AllowBots:   body.AllowBots,
-	}, s.cfg.PublicHost, s.TCPPort(), s.WSPort())
+	}, s.cfg.PublicHost, s.TCPPort(), s.AdvertisedWSPort())
 	if err != nil {
 		writeJSON(w, joinSeaHTTPResp{Code: 500, Error: err.Error()})
 		return

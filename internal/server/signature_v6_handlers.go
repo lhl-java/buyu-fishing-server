@@ -102,7 +102,7 @@ func (s *Server) handleJoinBySixCharCode(w http.ResponseWriter, r *http.Request)
 	}
 	res, kind, msg, err := s.manager.JoinBySixCharCode(
 		r.Context(), req.PlayerID, req.DisplayName, req.PortraitIndex, req.ShareCode,
-		s.cfg.PublicHost, s.TCPPort(), s.WSPort(),
+		s.cfg.PublicHost, s.TCPPort(), s.AdvertisedWSPort(),
 	)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 404, "error": err.Error()})
@@ -172,7 +172,7 @@ func (s *Server) handleBlitzStart(w http.ResponseWriter, r *http.Request) {
 	}
 	res, duel, roomCode, err := s.manager.StartBlitzClimaxRoom(
 		r.Context(), req.PlayerID, req.DisplayName, req.PortraitIndex, req.SeaZone, req.DuelCode,
-		s.cfg.PublicHost, s.TCPPort(), s.WSPort(),
+		s.cfg.PublicHost, s.TCPPort(), s.AdvertisedWSPort(),
 	)
 	if err != nil {
 		writeJSON(w, map[string]any{"code": 400, "error": err.Error()})

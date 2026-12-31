@@ -140,6 +140,8 @@ func TestFreeLLMSlowBrainHotReloadCascadeAndMutationInterceptor(t *testing.T) {
 func TestV6SignatureModesMonetizationAxesAndProdWebhooks(t *testing.T) {
 	tmpDir := t.TempDir()
 	sv := New(Config{
+		PublicWSPort: 443,
+		PublicWSTLS:  true,
 		HTTPAddr:     "127.0.0.1:0",
 		TCPAddr:      "127.0.0.1:0",
 		WSAddr:       "127.0.0.1:0",
@@ -310,6 +312,12 @@ func TestV6SignatureModesMonetizationAxesAndProdWebhooks(t *testing.T) {
 	_, wkJoin := postJSON("/api/fishing/join-code", map[string]any{"share_code": wkCode}, authHdr)
 	if int(wkJoin["code"].(float64)) != 0 || wkJoin["share_kind"] != "workshop" || wkJoin["duration_sec"] != float64(0) {
 		t.Fatalf("6-char workshop join failed: %+v", wkJoin)
+	}
+	_, standard := postJSON("/api/fishing/join-sea", map[string]any{"sea_zone": 1}, authHdr)
+	for _, ticket := range []map[string]any{standard, blitzStart, duelJoin, wkJoin} {
+		if ticket["battle_ws_port"] != float64(443) || ticket["battle_ws_tls"] != true {
+			t.Fatalf("wrong public WebSocket endpoint: code=%v port=%v tls=%v", ticket["code"], ticket["battle_ws_port"], ticket["battle_ws_tls"])
+		}
 	}
 	_, rmPreview := postJSON("/api/fishing/preview-code", map[string]any{"share_code": wkJoin["room_code"]}, authHdr)
 	if rmPreview["share_kind"] != "room" || rmPreview["sea_zone"] != wkJoin["sea_zone"] {
