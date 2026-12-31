@@ -152,6 +152,27 @@ func defaultCuratedWorkshopTemplates() []*PveWorkshopTemplate {
 	}
 }
 
+// The room mode and validated template are immutable after publication.
+// Practice rooms must never spend bag items or credit regular capture rewards.
+func (r *Room) usesPracticeChips() bool {
+	return r.workshopTemplate != nil || r.blitz != nil
+}
+
+func (r *Room) tideDuration(ms uint32) uint32 {
+	if r.workshopTemplate == nil {
+		return ms
+	}
+	return uint32(float64(ms) / r.workshopTemplate.TidePaceMult)
+}
+
+// Scale reach, never the currency multiplier or the free sweep payout cap.
+func (r *Room) weaponRange(base float64) float64 {
+	if r.workshopTemplate == nil {
+		return base
+	}
+	return base * r.workshopTemplate.SuperWeaponMult
+}
+
 // SanitizeWorkshopTemplate strictly clamps all user sliders to safe anti-farming bounds.
 func SanitizeWorkshopTemplate(in PveWorkshopTemplate) PveWorkshopTemplate {
 	out := in
@@ -591,7 +612,7 @@ func (m *Manager) TriggerDragonSoulCoopUltimate(roomID, playerID uint64) (CoopUl
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	if m.store != nil && r.blitz == nil && r.tournament == nil {
+	if m.store != nil && !r.usesPracticeChips() && r.tournament == nil {
 		for _, rec := range caught {
 			m.store.RecordCapture(playerID, rec.spIdx, rec.actor, rec.reward, false, 0, 0)
 		}

@@ -461,7 +461,7 @@ func (m *Manager) FireDragonLaser(roomID, playerID uint64, aimAngleDeg float32) 
 			continue
 		}
 		perp := math.Abs(vx*dy - vy*dx)
-		if perp <= LaserCorridorHalfWidth || m.Deterministic {
+		if perp <= r.weaponRange(LaserCorridorHalfWidth) || m.Deterministic {
 			cands = append(cands, candidate{fid: fid, f: f, dist: math.Max(0, proj)})
 		}
 	}
@@ -564,7 +564,7 @@ func (m *Manager) FireDragonLaser(roomID, playerID uint64, aimAngleDeg float32) 
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	if m.store != nil {
+	if m.store != nil && !r.usesPracticeChips() {
 		for _, rec := range caught {
 			m.store.RecordCapture(playerID, rec.spIdx, rec.actor, rec.reward, false, 0, 0)
 		}
@@ -751,7 +751,7 @@ func (m *Manager) ActBonusEggGame(roomID, playerID uint64, action string, eggInd
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	if res.Finished && res.FinalPayout > 0 && m.store != nil {
+	if res.Finished && res.FinalPayout > 0 && m.store != nil && !r.usesPracticeChips() {
 		m.store.RecordCapture(playerID, 0, "", res.FinalPayout, false, 1, 0)
 	}
 	broadcast(targets, ev)
@@ -769,6 +769,7 @@ func (r *Room) spawnChoreographedFormationLocked(nowMs uint64, formationName str
 		FormationName: formationName,
 	}
 	addFish := func(sp FishSpecies, sx, sy, cx, cy, ex, ey float32, delayMs uint64, durMs uint32, tag fishingpb.FishSpecialTag, pathID uint32) {
+		durMs = r.tideDuration(durMs)
 		r.nextFishID++
 		fid := r.nextFishID
 		info := &fishingpb.FishEntityInfo{

@@ -337,8 +337,10 @@ func (m *Manager) HandleSwordBurst(r *Room, seatIdx uint32, req *fishingpb.Fishi
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	for _, c := range caughtList {
-		m.store.RecordCapture(pid, c.spIdx, c.actor, c.reward, false, 0, 0)
+	if !r.usesPracticeChips() {
+		for _, c := range caughtList {
+			m.store.RecordCapture(pid, c.spIdx, c.actor, c.reward, false, 0, 0)
+		}
 	}
 	broadcast(targets, out)
 	if raceUpdate != nil {
@@ -455,7 +457,7 @@ func (m *Manager) TriggerWheelNow(roomID uint64, seatIdx uint32) *fishingpb.Fish
 	if bc == nil {
 		return nil
 	}
-	if pid != 0 {
+	if pid != 0 && !r.usesPracticeChips() {
 		m.store.AddCoins(pid, walletDelta)
 		if shards > 0 {
 			m.store.RecordCapture(pid, 0, "", 0, false, shards, 0)
@@ -548,7 +550,9 @@ func (m *Manager) HandleRedPacketClaim(r *Room, seatIdx uint32, req *fishingpb.F
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	m.store.AddCoins(pid, walletDelta)
+	if !r.usesPracticeChips() {
+		m.store.AddCoins(pid, walletDelta)
+	}
 	broadcast(targets, resp)
 	return resp
 }
@@ -901,7 +905,7 @@ func (m *Manager) FinishRaceNow(roomID uint64) *fishingpb.FishingRaceBroadcast {
 	if out == nil {
 		return nil
 	}
-	if winPid != 0 {
+	if winPid != 0 && !r.usesPracticeChips() {
 		m.store.AddCoins(winPid, winDelta)
 		if winShards > 0 {
 			m.store.RecordCapture(winPid, 0, "", 0, false, winShards, 0)

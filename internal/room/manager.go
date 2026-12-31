@@ -726,7 +726,7 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 // Tournament and Blitz chips never touch the wallet, including intermediate
 // wheel, red-packet and race payouts before a player leaves the table.
 func (r *Room) takeWalletDeltaLocked(idx uint32) int64 {
-	if r.tournament != nil || r.blitz != nil || idx >= MaxSeatsPerRoom || r.seats[idx].isBot {
+	if r.tournament != nil || r.usesPracticeChips() || idx >= MaxSeatsPerRoom || r.seats[idx].isBot {
 		return 0
 	}
 	s := &r.seats[idx]
@@ -892,7 +892,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		Seat:         seat.toProto(seatIdx),
 		ServerTimeMs: nowMs,
 	}
-	isSpecialAmmoRoom := r.tournament != nil || r.blitz != nil
+	isSpecialAmmoRoom := r.tournament != nil || r.usesPracticeChips()
 	others := r.allSendersLocked()
 	r.mu.Unlock()
 
@@ -901,7 +901,7 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 		if releaseSeat {
 			m.store.ExpireMatchTrials(pid)
 		}
-		// Tournament & Blitz Climax rooms use dedicated fair chips; never overwrite main wallet with mode chips!
+		// Tournament, workshop & Blitz Climax rooms use dedicated fair chips; never overwrite main wallet with mode chips!
 		if !isSpecialAmmoRoom {
 			m.store.AddCoins(pid, walletDelta)
 			seq := m.settleSeq.Add(1)
@@ -987,7 +987,9 @@ func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFire
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	m.store.RecordShot(pid)
+	if !r.usesPracticeChips() {
+		m.store.RecordShot(pid)
+	}
 	broadcast(targets, msg)
 	if coopReadyEv != nil {
 		broadcast(targets, coopReadyEv)
@@ -1525,7 +1527,7 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 					}
 					ox, oy, _, _ := evalFishPosition(other.info, nowMs, r.frozenUntilMs)
 					d := math.Hypot(ox-vx, oy-vy)
-					if d <= VortexCaptureRadius || m.Deterministic {
+					if d <= r.weaponRange(VortexCaptureRadius) || m.Deterministic {
 						vc = append(vc, vCand{id: otherID, rec: other, dist: d})
 					}
 				}
@@ -1776,7 +1778,9 @@ func (m *Manager) HandleHit(r *Room, seatIdx uint32, req *fishingpb.FishingHitRe
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	if captured {
+	if r.usesPracticeChips() {
+		bossMails = nil
+	} else if captured {
 		m.store.RecordCapture(pid, spIdx, actorID, reward, isBoss, dropShards+wheelShards, dropShells)
 		for _, ec := range extraCatches {
 			m.store.RecordCapture(pid, ec.spIdx, ec.actor, ec.reward, false, 0, 0)
@@ -1924,7 +1928,7 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	case fishingpb.FishingSkillType_SKILL_THUNDER:
 		bagItemKey = "thunder"
 	}
-	if bagItemKey != "" && m.store.ConsumeBagItem(pid, bagItemKey, 1) {
+	if !r.usesPracticeChips() && bagItemKey != "" && m.store.ConsumeBagItem(pid, bagItemKey, 1) {
 		usedBagItem = true
 	}
 
@@ -2146,7 +2150,9 @@ func (m *Manager) HandleCastSkill(r *Room, seatIdx uint32, req *fishingpb.Fishin
 	targets := r.allSendersLocked()
 	r.mu.Unlock()
 
-	m.store.RecordSkillCast(pid)
+	if !r.usesPracticeChips() {
+		m.store.RecordSkillCast(pid)
+	}
 	broadcast(targets, out)
 	if seatSync != nil {
 		broadcast(targets, seatSync)
@@ -2319,7 +2325,7 @@ func (m *Manager) tickAllRooms() {
 			_ = de.sender.SendProto(de.msg)
 		}
 
-		if raceWinPid != 0 {
+		if raceWinPid != 0 && !r.usesPracticeChips() {
 			m.store.AddCoins(raceWinPid, raceWinDelta)
 			if raceWinShards > 0 {
 				m.store.RecordCapture(raceWinPid, 0, "", 0, false, raceWinShards, 0)
@@ -2367,6 +2373,9 @@ func (r *Room) reserveSeatLocked(idx uint32, playerID uint64, name string, portr
 	}
 	if cannonID < 1 || cannonID > 6 {
 		cannonID = 1
+	}
+	if r.usesPracticeChips() {
+		coins = BlitzStartAmmoCoins
 	}
 	defaultAngle := float32(90)
 	if idx >= 2 {
@@ -2432,6 +2441,10 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 	if weeklyAffix == fishingpb.WeeklyTideAffix_TIDE_AFFIX_EARTH_REBOUND {
 		// 土潮·反震周：Boss 反击更频密，提供更多一键护持反震机会
 		attackInterval = 7000
+	}
+	if tpl := r.workshopTemplate; tpl != nil {
+		// Preserve a full warning tick even at the fastest allowed rage setting.
+		attackInterval = max(5000, uint64(float64(attackInterval)/tpl.BossRageMult))
 	}
 	boss.nextAttackMs = nowMs + attackInterval
 	boss.attackWarnSent = false
@@ -2633,6 +2646,26 @@ func (r *Room) spawnWaveWithRNGLocked(nowMs uint64, count int, includeBoss bool,
 			}
 		}
 
+		if tpl := r.workshopTemplate; tpl != nil && !sp.IsBoss {
+			durMs = r.tideDuration(durMs)
+			switch tpl.FunMutator {
+			case "giant_golden_koi":
+				if i == count-1 {
+					sp = SpeciesByIndex(r.seaCfg.MaxSpecies)
+					specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_GOLDEN_LUCKY
+				}
+			case "double_vortex":
+				if i < 2 {
+					specialTag = FishSpecialVortexCrab
+				}
+			case "mirror_frenzy":
+				if i%2 == 1 && !batch.Fishes[i-1].IsBoss {
+					prev := batch.Fishes[i-1]
+					sx, sy, cx, cy, ex, ey = -prev.StartX, -prev.StartY, -prev.CtrlX, -prev.CtrlY, -prev.EndX, -prev.EndY
+					durMs = prev.DurationMs
+				}
+			}
+		}
 		maxHP := sp.MaxHP
 		if sp.IsBoss && r.weeklyAffixLocked() == fishingpb.WeeklyTideAffix_TIDE_AFFIX_METAL_SHARP {
 			// 金潮·锋芒周：Boss 开局额外附带 12% 金甲护盾血量
