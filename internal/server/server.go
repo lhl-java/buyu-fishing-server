@@ -81,6 +81,9 @@ func (s *Server) Start() error {
 	if err := s.cfg.validate(); err != nil {
 		return err
 	}
+	if err := s.manager.OpenShareArchive(s.cfg.SavePath); err != nil {
+		return fmt.Errorf("restore share codes: %w", err)
+	}
 	var err error
 	if s.httpLn, err = net.Listen("tcp", s.cfg.HTTPAddr); err != nil {
 		return fmt.Errorf("listen http %s: %w", s.cfg.HTTPAddr, err)

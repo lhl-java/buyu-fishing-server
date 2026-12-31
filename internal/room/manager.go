@@ -204,6 +204,8 @@ type Manager struct {
 	advisor           *FreeLLMAdvisor
 	rooms             map[uint64]*Room
 	roomCodes         map[string]uint64
+	shareWriter       sync.Mutex
+	archive           *shareArchive
 	workshopTemplates map[string]*PveWorkshopTemplate
 	seedDuels         map[string]*SeedDuelRecord
 	nextRoomID           atomic.Uint64

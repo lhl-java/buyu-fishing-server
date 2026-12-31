@@ -286,19 +286,11 @@ func (m *Manager) SaveWorkshopTemplate(playerID uint64, creatorName string, in P
 	}
 	clean.CreatedAtSec = time.Now().Unix()
 
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.initSignatureRegistriesLocked()
-	for salt := 0; salt < 64; salt++ {
-		code := makeShareCode("WK", []byte(fmt.Sprintf("wk:%d:%s:%d:%d", playerID, clean.Title, clean.CreatedAtSec, salt)))
-		if _, exists := m.workshopTemplates[code]; !exists {
-			clean.Code = code
-			cp := clean
-			m.workshopTemplates[code] = &cp
-			return clean, nil
-		}
+	seed := fmt.Sprintf("wk:%d:%s:%d", playerID, clean.Title, clean.CreatedAtSec)
+	if _, err := m.issueShare("WK", seed, &clean, nil); err != nil {
+		return PveWorkshopTemplate{}, err
 	}
-	return PveWorkshopTemplate{}, errors.New("could not allocate unique 6-char workshop code")
+	return clean, nil
 }
 
 // GetWorkshopTemplate looks up a 6-char custom PVE template code.
@@ -829,32 +821,18 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 	}
 	r.mu.Unlock()
 
-	duelCode := ""
-	{
-		m.mu.Lock()
-		m.initSignatureRegistriesLocked()
-		for salt := 0; salt < 64; salt++ {
-			cand := makeShareCode("PK", []byte(fmt.Sprintf("duel:%d:%d:%d:%d", seed, playerID, score, salt)))
-			if _, exists := m.seedDuels[cand]; !exists {
-				duelCode = cand
-				m.seedDuels[cand] = &SeedDuelRecord{
-					DuelCode:       cand,
-					Seed:           seed,
-					SeaZone:        seaZone,
-					Mode:           mode,
-					ChallengerID:   playerID,
-					ChallengerName: challenger,
-					TargetScore:    score,
-					TemplateCode:   tplCode,
-					CreatedAtSec:   time.Now().Unix(),
-				}
-				break
-			}
-		}
-		m.mu.Unlock()
-		if duelCode == "" {
-			return BlitzSettleResult{}, errors.New("no duel code available")
-		}
+	duelCode, err := m.issueShare("PK", fmt.Sprintf("duel:%d:%d:%d", seed, playerID, score), nil, &SeedDuelRecord{
+		Seed:           seed,
+		SeaZone:        seaZone,
+		Mode:           mode,
+		ChallengerID:   playerID,
+		ChallengerName: challenger,
+		TargetScore:    score,
+		TemplateCode:   tplCode,
+		CreatedAtSec:   time.Now().Unix(),
+	})
+	if err != nil {
+		return BlitzSettleResult{}, err
 	}
 
 	if leisureReward > 0 && m.store != nil {
