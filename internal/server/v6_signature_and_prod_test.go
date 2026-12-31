@@ -272,10 +272,15 @@ func TestV6SignatureModesMonetizationAxesAndProdWebhooks(t *testing.T) {
 	}
 
 	// Friend joins via 6-char Seed Duel code -> gets identical target score challenge!
+	_, preview := postJSON("/api/fishing/preview-code", map[string]any{"share_code": strings.ToLower(duelCode)}, authHdr)
+	if preview["code"] != float64(0) || preview["share_kind"] != "seed_duel" || preview["sea_zone"] != blitzStart["sea_zone"] ||
+		preview["room_id"] != nil || preview["ticket_payload"] != nil || preview["seed"] != nil {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
 	_, duelJoin := postJSON("/api/fishing/join-code", map[string]any{
 		"share_code": duelCode,
 	}, authHdr)
-	if int(duelJoin["code"].(float64)) != 0 || duelJoin["share_kind"] != "seed_duel" {
+	if int(duelJoin["code"].(float64)) != 0 || duelJoin["share_kind"] != "seed_duel" || duelJoin["duration_sec"] != float64(90) {
 		t.Fatalf("6-char duel code join failed: %+v", duelJoin)
 	}
 
@@ -298,9 +303,21 @@ func TestV6SignatureModesMonetizationAxesAndProdWebhooks(t *testing.T) {
 	if len(wkCode) != 6 || tplMap["tide_pace_mult"].(float64) != 1.60 || tplMap["boss_rage_mult"].(float64) != 0.75 || tplMap["super_weapon_mult"].(float64) != 1.80 {
 		t.Fatalf("workshop template clamping failed: code=%s tpl=%+v", wkCode, tplMap)
 	}
+	_, wkPreview := postJSON("/api/fishing/preview-code", map[string]any{"share_code": wkCode}, authHdr)
+	if wkPreview["share_kind"] != "workshop" || wkPreview["sea_zone"] != float64(3) {
+		t.Fatalf("wrong workshop preview: %+v", wkPreview)
+	}
 	_, wkJoin := postJSON("/api/fishing/join-code", map[string]any{"share_code": wkCode}, authHdr)
-	if int(wkJoin["code"].(float64)) != 0 || wkJoin["share_kind"] != "workshop" {
+	if int(wkJoin["code"].(float64)) != 0 || wkJoin["share_kind"] != "workshop" || wkJoin["duration_sec"] != float64(0) {
 		t.Fatalf("6-char workshop join failed: %+v", wkJoin)
+	}
+	_, rmPreview := postJSON("/api/fishing/preview-code", map[string]any{"share_code": wkJoin["room_code"]}, authHdr)
+	if rmPreview["share_kind"] != "room" || rmPreview["sea_zone"] != wkJoin["sea_zone"] {
+		t.Fatalf("wrong room preview: %+v", rmPreview)
+	}
+	_, unknown := postJSON("/api/fishing/preview-code", map[string]any{"share_code": "PK0000"}, authHdr)
+	if unknown["code"] != float64(404) {
+		t.Fatalf("unknown share accepted: %+v", unknown)
 	}
 
 	// 5. Axe #2 (Steam-style 8.5-fold Bundle Quote + Concurrent Race Mismatch 409) & Axe #3 (Gift Chargeback Bitmap Hard-Gate)

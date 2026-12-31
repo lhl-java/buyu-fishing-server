@@ -350,6 +350,27 @@ func (m *Manager) GetRoomCode(roomID uint64) string {
 	return m.assignRoomCodeLocked(r)
 }
 
+// PreviewShare resolves only the art destination. No seat, timer, ticket or
+// wallet is touched while a friend downloads the sea or cancels the dialog.
+func (m *Manager) PreviewShare(raw string) (string, uint32, bool) {
+	code := normalizeCode(raw)
+	if len(code) != 6 {
+		return "", 0, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.workshopTemplates[code]; t != nil {
+		return "workshop", t.SeaZone, true
+	}
+	if d := m.seedDuels[code]; d != nil {
+		return "seed_duel", d.SeaZone, true
+	}
+	if r := m.rooms[m.roomCodes[code]]; r != nil && r.tournament == nil {
+		return "room", uint32(r.seaCfg.Zone), true
+	}
+	return "", 0, false
+}
+
 // JoinBySixCharCode routes any 6-char code automatically:
 //   - "RMxxxx" -> joins that active multiplayer room directly
 //   - "WKxxxx" -> creates/joins a room running that Custom PVE Workshop Template

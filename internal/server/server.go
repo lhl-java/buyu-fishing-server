@@ -163,6 +163,7 @@ func (s *Server) Start() error {
 	// V6 Differentiated Gameplay (6-char Share Codes, Co-op Dragon Soul Ultimate, Custom PVE Workshop, 90s Blitz & Seed Duel, Free LLM Status)
 	httpMux.HandleFunc("/api/workshop/templates", s.handleWorkshopList)
 	httpMux.HandleFunc("/api/workshop/save", s.handleWorkshopSave)
+	httpMux.HandleFunc("/api/fishing/preview-code", s.handlePreviewShare)
 	httpMux.HandleFunc("/api/fishing/join-code", s.handleJoinBySixCharCode)
 	httpMux.HandleFunc("/api/fishing/coop-ultimate", s.handleTriggerCoopUltimate)
 	httpMux.HandleFunc("/api/fishing/blitz/start", s.handleBlitzStart)

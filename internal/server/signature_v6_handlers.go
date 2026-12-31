@@ -67,6 +67,25 @@ func (s *Server) handleWorkshopSave(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handlePreviewShare(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		ShareCode string `json:"share_code"`
+	}
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	kind, sea, ok := s.manager.PreviewShare(req.ShareCode)
+	if !ok {
+		writeJSON(w, map[string]any{"code": 404, "error": "分享码无效或房间已结束"})
+		return
+	}
+	writeJSON(w, map[string]any{"code": 0, "share_kind": kind, "sea_zone": sea})
+}
+
 func (s *Server) handleJoinBySixCharCode(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST required", http.StatusMethodNotAllowed)
@@ -89,9 +108,14 @@ func (s *Server) handleJoinBySixCharCode(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, map[string]any{"code": 404, "error": err.Error()})
 		return
 	}
+	duration := uint64(0)
+	if kind == "seed_duel" {
+		duration = room.BlitzDurationMs / 1000
+	}
 	writeJSON(w, map[string]any{
 		"code":                0,
 		"share_kind":          kind,
+		"duration_sec":        duration,
 		"message":             msg,
 		"room_id":             res.RoomId,
 		"room_code":           s.manager.GetRoomCode(res.RoomId),
@@ -160,7 +184,7 @@ func (s *Server) handleBlitzStart(w http.ResponseWriter, r *http.Request) {
 		"room_code":           roomCode,
 		"sea_zone":            uint32(res.SeaZone),
 		"seat_index":          res.SeatIndex,
-		"duration_sec":        90,
+		"duration_sec":        room.BlitzDurationMs / 1000,
 		"duel_challenger":     duel.ChallengerName,
 		"duel_target_score":   duel.TargetScore,
 		"battle_host":         res.BattleHost,
