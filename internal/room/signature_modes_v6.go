@@ -61,6 +61,7 @@ type BlitzRoomState struct {
 	Settled        bool   `json:"settled"`
 	GeneratedDuel  string `json:"generated_duel_code,omitempty"`
 	finalResult    *BlitzSettleResult
+	waveRNG        *rand.Rand
 }
 
 // CoopUltimateResult reports the full-screen Four-Seas Dragon Soul Resonance Ultimate outcome.
@@ -664,6 +665,7 @@ func (m *Manager) StartBlitzClimaxRoom(
 		coopResonancePct: 65, // Blitz opens pre-charged at 65% resonance for instant climax pacing!
 		blitz: &BlitzRoomState{
 			StartedAtMs:    nowMs,
+			waveRNG:        rand.New(rand.NewSource(seed)),
 			EndsAtMs:       nowMs + BlitzDurationMs,
 			Seed:           seed,
 			DuelCode:       duel.DuelCode,
@@ -674,7 +676,7 @@ func (m *Manager) StartBlitzClimaxRoom(
 		bullets:    make(map[uint64]*bulletRecord),
 		swords:     make(map[uint64]*swordRecord),
 		redPackets: make(map[uint64]*redPacketRecord),
-		rng:        rand.New(rand.NewSource(seed)),
+		rng:        rand.New(rand.NewSource(seed ^ 0x41dca751)),
 	}
 	roomCode := m.assignRoomCodeLocked(r)
 	r.reserveSeatLocked(0, playerID, prof.DisplayName, prof.PortraitIndex, prof.EquippedCannon, cLevel, cPower, BlitzStartAmmoCoins)
@@ -684,7 +686,8 @@ func (m *Manager) StartBlitzClimaxRoom(
 	r.seats[0].spiritEnergy = 80
 	// Deterministic opening climax tide + exposed Boss
 	r.spawnChoreographedFormationLocked(nowMs, "锦鲤长河")
-	r.spawnWaveLocked(nowMs, 4, true)
+	r.newBountyWithRNGLocked(nowMs, r.blitz.waveRNG)
+	r.spawnWaveWithRNGLocked(nowMs, 4, true, r.blitz.waveRNG)
 	for _, f := range r.fishes {
 		if f.species.IsBoss {
 			f.exposedPct = 35
@@ -708,6 +711,44 @@ func (m *Manager) StartBlitzClimaxRoom(
 		TicketSignature:   sig,
 		TicketDeadlineSec: deadline,
 	}, duel, roomCode, nil
+}
+
+// Only the scheduled waves and bounties consume waveRNG. Shots, bot choices,
+// skills and the number of surviving fish cannot move the next duel wave.
+// Server ticks may arrive late, so anchor spawn times to the run's own clock.
+func (r *Room) advanceBlitzWavesLocked(nowMs uint64) ([]*fishingpb.FishSpawnBatch, *fishingpb.FishingBountyNotify) {
+	b := r.blitz
+	if b.Settled || nowMs >= b.EndsAtMs || nowMs <= b.StartedAtMs {
+		return nil, nil
+	}
+	const interval = 5000
+	var waves []*fishingpb.FishSpawnBatch
+	var notice *fishingpb.FishingBountyNotify
+	for r.waveCount < (nowMs-b.StartedAtMs)/interval {
+		r.waveCount++
+		offset := r.waveCount * interval
+		at := b.StartedAtMs + offset
+		if offset%BountyDurationMs == 0 {
+			notice = &fishingpb.FishingBountyNotify{RoomId: r.id, Bounty: r.newBountyWithRNGLocked(at, b.waveRNG), ServerTimeMs: nowMs}
+		}
+		var wave *fishingpb.FishSpawnBatch
+		switch offset {
+		case 25000:
+			wave = r.spawnFormationLocked(at, "双龙戏珠")
+		case 55000:
+			wave = r.spawnFormationLocked(at, "灵龟护阵")
+		case 80000:
+			wave = r.spawnFormationLocked(at, "一网打尽潮")
+		default:
+			wave = r.spawnWaveWithRNGLocked(at, 3, offset%30000 == 0, b.waveRNG)
+		}
+		wave.ServerTimeMs = nowMs
+		if wave.BossIncoming || wave.FormationName != "" {
+			r.notifyBotsWaveEventLocked(wave.BossIncoming, wave.FormationName != "", nowMs)
+		}
+		waves = append(waves, wave)
+	}
+	return waves, notice
 }
 
 // SettleBlitzAndIssueDuelCode settles a 90s Blitz Climax (or standard match) and mints a 6-char same-seed Duel Code!

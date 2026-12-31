@@ -2277,14 +2277,17 @@ func (m *Manager) tickAllRooms() {
 			}
 		}
 
-		if r.activeBounty == nil || nowMs >= r.activeBounty.ExpiresAtMs || r.activeBounty.WinnerPlayerId != 0 {
+		var scheduled []*fishingpb.FishSpawnBatch
+		if r.blitz != nil {
+			scheduled, bountyNotify = r.advanceBlitzWavesLocked(nowMs)
+		} else if r.activeBounty == nil || nowMs >= r.activeBounty.ExpiresAtMs || r.activeBounty.WinnerPlayerId != 0 {
 			if r.waveCount%6 == 0 {
 				b := r.startNewBountyLocked(nowMs)
 				bountyNotify = &fishingpb.FishingBountyNotify{RoomId: r.id, Bounty: b, ServerTimeMs: nowMs}
 			}
 		}
 
-		if batch == nil && len(r.fishes) < MaxActiveFishes && nowMs >= r.frozenUntilMs {
+		if r.blitz == nil && batch == nil && len(r.fishes) < MaxActiveFishes && nowMs >= r.frozenUntilMs {
 			r.waveCount++
 			if !m.Deterministic && r.tournament == nil && r.activeRace == nil && r.waveCount%12 == 0 {
 				raceUpdate = r.startRaceLocked(nowMs)
@@ -2338,6 +2341,9 @@ func (m *Manager) tickAllRooms() {
 			}
 			if batch != nil {
 				broadcast(targets, batch)
+			}
+			for _, wave := range scheduled {
+				broadcast(targets, wave)
 			}
 			if bountyNotify != nil {
 				broadcast(targets, bountyNotify)
@@ -2537,12 +2543,16 @@ func (r *Room) executeBossAttackLocked(boss *fishRecord, nowMs uint64) *fishingp
 }
 
 func (r *Room) startNewBountyLocked(nowMs uint64) *fishingpb.TableBountyInfo {
+	return r.newBountyWithRNGLocked(nowMs, r.rng)
+}
+
+func (r *Room) newBountyWithRNGLocked(nowMs uint64, rng *rand.Rand) *fishingpb.TableBountyInfo {
 	r.nextBountyID++
 	span := int(r.seaCfg.MaxSpecies - r.seaCfg.MinSpecies + 1)
 	if span < 1 {
 		span = 1
 	}
-	spIdx := r.seaCfg.MinSpecies + uint32(r.rng.Intn(span))
+	spIdx := r.seaCfg.MinSpecies + uint32(rng.Intn(span))
 	sp := SpeciesByIndex(spIdx)
 	r.activeBounty = &fishingpb.TableBountyInfo{
 		BountyId:         r.nextBountyID,
@@ -2561,6 +2571,10 @@ func (r *Room) spawnFormationLocked(nowMs uint64, formationName string) *fishing
 }
 
 func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishingpb.FishSpawnBatch {
+	return r.spawnWaveWithRNGLocked(nowMs, count, includeBoss, r.rng)
+}
+
+func (r *Room) spawnWaveWithRNGLocked(nowMs uint64, count int, includeBoss bool, rng *rand.Rand) *fishingpb.FishSpawnBatch {
 	batch := &fishingpb.FishSpawnBatch{
 		RoomId:       r.id,
 		ServerTimeMs: nowMs,
@@ -2577,30 +2591,30 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			batch.BossIncoming = true
 			batch.BossActorId = sp.ActorID
 		} else {
-			idx := r.seaCfg.MinSpecies + uint32(r.rng.Intn(span))
+			idx := r.seaCfg.MinSpecies + uint32(rng.Intn(span))
 			sp = SpeciesByIndex(idx)
 		}
 
 		r.nextFishID++
 		fid := r.nextFishID
-		leftToRight := r.rng.Intn(2) == 0
+		leftToRight := rng.Intn(2) == 0
 		sx := float32(-1080)
 		ex := float32(1080)
 		if !leftToRight {
 			sx, ex = ex, sx
 		}
-		sy := float32(-260 + r.rng.Intn(520))
-		cy := float32(-300 + r.rng.Intn(600))
-		ey := float32(-260 + r.rng.Intn(520))
-		cx := float32(-240 + r.rng.Intn(480))
-		durMs := uint32(13000 + r.rng.Intn(9000))
+		sy := float32(-260 + rng.Intn(520))
+		cy := float32(-300 + rng.Intn(600))
+		ey := float32(-260 + rng.Intn(520))
+		cx := float32(-240 + rng.Intn(480))
+		durMs := uint32(13000 + rng.Intn(9000))
 		if sp.IsBoss {
 			durMs = 28000
 		}
 
 		specialTag := fishingpb.FishSpecialTag_FISH_SPECIAL_NONE
 		if !sp.IsBoss {
-			roll := r.rng.Intn(100)
+			roll := rng.Intn(100)
 			switch {
 			case roll < 6:
 				specialTag = fishingpb.FishSpecialTag_FISH_SPECIAL_CHAIN_LIGHTNING
@@ -2628,7 +2642,7 @@ func (r *Room) spawnWaveLocked(nowMs uint64, count int, includeBoss bool) *fishi
 			FishId:       fid,
 			SpeciesIndex: sp.Index,
 			ActorId:      sp.ActorID,
-			PathId:       uint32(1 + r.rng.Intn(12)),
+			PathId:       uint32(1 + rng.Intn(12)),
 			SpawnTimeMs:  nowMs,
 			DurationMs:   durMs,
 			Multiplier:   sp.Multiplier,
