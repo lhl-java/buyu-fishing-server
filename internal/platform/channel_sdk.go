@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -15,6 +16,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 // ChannelSDKMode controls sandbox vs live store verification via GAME_AUTH_MODE and GAME_PAY_MODE.
@@ -26,9 +29,9 @@ const (
 )
 
 type ChannelIdentity struct {
-	Channel     string `json:"channel"`      // "wechat" | "douyin" | "steam" | "apple" | "google" | "guest"
-	OpenID      string `json:"open_id"`      // deterministic channel subject/openid/steamid
-	PlayerID    uint64 `json:"player_id"`    // mapped account ID in [1_000_000, 899_999_999]
+	Channel     string `json:"channel"`   // "wechat" | "douyin" | "steam" | "apple" | "google" | "guest"
+	OpenID      string `json:"open_id"`   // deterministic channel subject/openid/steamid
+	PlayerID    uint64 `json:"player_id"` // mapped account ID in [1_000_000, 899_999_999]
 	DisplayName string `json:"display_name"`
 	AuthMode    string `json:"auth_mode"`
 }
@@ -36,6 +39,7 @@ type ChannelIdentity struct {
 // ChannelGateway handles real store login verification (WeChat jscode2session, Douyin code2Session,
 // Steam ISteamUserAuth, Apple/Google ID tokens) and webhook signature verification for payments & rewarded ads.
 type ChannelGateway struct {
+	verifiers     map[string]*oidc.IDTokenVerifier
 	AuthMode      ChannelSDKMode
 	PayMode       ChannelSDKMode
 	WebhookSecret string
@@ -63,12 +67,31 @@ func NewChannelGatewayFromEnv(devDefault bool, fallbackSecret string) *ChannelGa
 	if whSecret == "" {
 		whSecret = fallbackSecret
 	}
-	return &ChannelGateway{
+	gw := &ChannelGateway{
 		AuthMode:      authMode,
 		PayMode:       payMode,
 		WebhookSecret: whSecret,
 		httpClient:    &http.Client{Timeout: 5 * time.Second},
 	}
+	gw.verifiers = make(map[string]*oidc.IDTokenVerifier)
+	if authMode == ModeProd {
+		gw.configureVerifier("apple", "APPLE_CLIENT_ID", "https://appleid.apple.com", "https://appleid.apple.com/auth/keys")
+		gw.configureVerifier("google", "GOOGLE_OAUTH_CLIENT_ID", "https://accounts.google.com", "https://www.googleapis.com/oauth2/v3/certs")
+	}
+	return gw
+}
+
+func (g *ChannelGateway) configureVerifier(channel, env, issuer, keysURL string) {
+	audience := strings.TrimSpace(os.Getenv(env))
+	if audience == "" {
+		return
+	}
+	// Reuse the bounded HTTP client and the provider's rotating key cache.
+	// Neither issuer nor key URL is derived from a submitted identity token.
+	keys := oidc.NewRemoteKeySet(oidc.ClientContext(context.Background(), g.httpClient), keysURL)
+	g.verifiers[channel] = oidc.NewVerifier(issuer, keys, &oidc.Config{
+		ClientID: audience, SupportedSigningAlgs: []string{oidc.RS256},
+	})
 }
 
 func mapChannelOpenIDToPlayerID(channel, openID string) uint64 {
@@ -218,39 +241,20 @@ func (g *ChannelGateway) verifySteamAuthTicket(ticketHex string) (string, error)
 }
 
 func (g *ChannelGateway) verifyOIDCToken(channel, idToken string) (string, error) {
-	if channel == "google" {
-		u := "https://oauth2.googleapis.com/tokeninfo?id_token=" + url.QueryEscape(idToken)
-		resp, err := g.httpClient.Get(u)
-		if err != nil {
-			return "", err
-		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
-		var parsed struct {
-			Sub string `json:"sub"`
-			Aud string `json:"aud"`
-		}
-		wantAud := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_CLIENT_ID"))
-		if json.Unmarshal(raw, &parsed) != nil || parsed.Sub == "" || (wantAud != "" && parsed.Aud != wantAud) {
-			return "", errors.New("google id_token verification failed")
-		}
-		return parsed.Sub, nil
+	verifier := g.verifiers[channel]
+	if verifier == nil {
+		return "", fmt.Errorf("%s login client ID not configured", channel)
 	}
-	// Apple Sign-In server-verified JWS subject check (requires APPLE_AUTH_SHARED_SECRET or upstream gateway verification)
-	secret := strings.TrimSpace(os.Getenv("APPLE_AUTH_SHARED_SECRET"))
-	if secret == "" {
-		return "", errors.New("APPLE_AUTH_SHARED_SECRET not configured")
+	if len(idToken) > 16384 {
+		return "", errors.New("identity token too large")
 	}
-	parts := strings.Split(idToken, ".")
-	if len(parts) != 3 {
-		return "", errors.New("invalid apple identity token format")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	token, err := verifier.Verify(ctx, idToken)
+	if err != nil || strings.TrimSpace(token.Subject) == "" {
+		return "", errors.New("identity token verification failed")
 	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(parts[0] + "." + parts[1]))
-	if subtle.ConstantTimeCompare([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(parts[2])) != 1 {
-		return "", errors.New("apple identity token signature mismatch")
-	}
-	return parts[1], nil
+	return token.Subject, nil
 }
 
 // ComputeWebhookSignature generates HMAC-SHA256 hex signature for payment & rewarded-ad S2S callbacks.
