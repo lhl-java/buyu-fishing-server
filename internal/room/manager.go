@@ -148,6 +148,7 @@ type fishRecord struct {
 }
 
 type Room struct {
+	duelMu          sync.Mutex // serialize PK code issuance without nesting room and manager locks
 	mu              sync.Mutex
 	id              uint64
 	seaCfg          SeaConfig
@@ -722,9 +723,10 @@ func (m *Manager) VerifyAndAttach(req *fishingpb.FishingTokenVerifyRequest, send
 }
 
 // takeWalletDeltaLocked returns the seat's coin change since the last wallet sync and marks it synced.
-// Tournament chips never touch the wallet.
+// Tournament and Blitz chips never touch the wallet, including intermediate
+// wheel, red-packet and race payouts before a player leaves the table.
 func (r *Room) takeWalletDeltaLocked(idx uint32) int64 {
-	if r.tournament != nil || idx >= MaxSeatsPerRoom || r.seats[idx].isBot {
+	if r.tournament != nil || r.blitz != nil || idx >= MaxSeatsPerRoom || r.seats[idx].isBot {
 		return 0
 	}
 	s := &r.seats[idx]
@@ -927,6 +929,10 @@ func (m *Manager) Detach(r *Room, seatIdx uint32, sender Sender, releaseSeat boo
 func (m *Manager) HandleFire(r *Room, seatIdx uint32, req *fishingpb.FishingFireRequest) (*fishingpb.FishingErrorNotify, bool) {
 	nowMs := m.nowMs()
 	r.mu.Lock()
+	if r.blitz != nil && (r.blitz.Settled || nowMs >= r.blitz.EndsAtMs) {
+		r.mu.Unlock()
+		return &fishingpb.FishingErrorNotify{Code: 409, Message: "极速局已结束"}, false
+	}
 	seat := &r.seats[seatIdx]
 	if !seat.occupied {
 		r.mu.Unlock()

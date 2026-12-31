@@ -60,6 +60,7 @@ type BlitzRoomState struct {
 	TargetScore    int64  `json:"target_score,omitempty"`
 	Settled        bool   `json:"settled"`
 	GeneratedDuel  string `json:"generated_duel_code,omitempty"`
+	finalResult    *BlitzSettleResult
 }
 
 // CoopUltimateResult reports the full-screen Four-Seas Dragon Soul Resonance Ultimate outcome.
@@ -715,8 +716,19 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 	if err != nil {
 		return BlitzSettleResult{}, err
 	}
+	r.duelMu.Lock()
+	defer r.duelMu.Unlock()
 	r.mu.Lock()
 	seat := &r.seats[seatIdx]
+	if !seat.occupied || seat.playerID != playerID || (r.blitz != nil && playerID != r.hostPlayerID) {
+		r.mu.Unlock()
+		return BlitzSettleResult{}, errors.New("only the seated challenger can settle this run")
+	}
+	if r.blitz != nil && r.blitz.finalResult != nil {
+		result := *r.blitz.finalResult
+		r.mu.Unlock()
+		return result, nil
+	}
 	score := seat.coinsWon
 	if score <= 0 && seat.coins > BlitzStartAmmoCoins {
 		score = seat.coins - BlitzStartAmmoCoins
@@ -733,8 +745,7 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 	var targetScore int64
 	var challengerName string
 	var leisureReward int64
-	alreadySettled := false
-	existingCode := ""
+	early := false
 	mode := "standard"
 	tplCode := ""
 	if r.workshopTemplate != nil {
@@ -744,11 +755,10 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 		mode = "blitz_90s"
 		targetScore = r.blitz.TargetScore
 		challengerName = r.blitz.ChallengerName
-		alreadySettled = r.blitz.Settled
-		existingCode = r.blitz.GeneratedDuel
-		r.blitz.Settled = true
-		// Bounded fair leisure bonus credited once per 90s Blitz run (never inflatable)
-		if !alreadySettled {
+		// Early exit still gets a share card and returns a trial pet. Only
+		// a played, complete server-timed run earns the leisure grant.
+		early = m.nowMs() < r.blitz.EndsAtMs
+		if !early && seat.shotsFired > 0 {
 			leisureReward = 1800
 			if targetScore > 0 && score > targetScore {
 				leisureReward = 2600
@@ -757,8 +767,8 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 	}
 	r.mu.Unlock()
 
-	duelCode := existingCode
-	if duelCode == "" {
+	duelCode := ""
+	{
 		m.mu.Lock()
 		m.initSignatureRegistriesLocked()
 		for salt := 0; salt < 64; salt++ {
@@ -780,11 +790,9 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 			}
 		}
 		m.mu.Unlock()
-		r.mu.Lock()
-		if r.blitz != nil {
-			r.blitz.GeneratedDuel = duelCode
+		if duelCode == "" {
+			return BlitzSettleResult{}, errors.New("no duel code available")
 		}
-		r.mu.Unlock()
 	}
 
 	if leisureReward > 0 && m.store != nil {
@@ -801,7 +809,10 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 			headline = fmt.Sprintf("本局斩获 %d 分（距【%s】同种子纪录 %d 分一步之遥）！复仇码【%s】", score, challengerName, targetScore, duelCode)
 		}
 	}
-	return BlitzSettleResult{
+	if early {
+		headline = fmt.Sprintf("本次提前离桌，共 %d 分。分享码【%s】，打满 90 秒可获休闲奖励。", score, duelCode)
+	}
+	result := BlitzSettleResult{
 		RoomID:          r.id,
 		FinalScore:      score,
 		TargetScore:     targetScore,
@@ -811,5 +822,13 @@ func (m *Manager) SettleBlitzAndIssueDuelCode(roomID, playerID uint64) (BlitzSet
 		DuelCode:        duelCode,
 		Seed:            seed,
 		SummaryHeadline: headline,
-	}, nil
+	}
+	r.mu.Lock()
+	if r.blitz != nil {
+		r.blitz.Settled = true
+		r.blitz.GeneratedDuel = duelCode
+		r.blitz.finalResult = &result
+	}
+	r.mu.Unlock()
+	return result, nil
 }
